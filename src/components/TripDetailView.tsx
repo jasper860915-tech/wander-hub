@@ -8,6 +8,7 @@ import {
   Pencil,
   Search,
   TrainFront,
+  Trash2,
 } from 'lucide-react';
 import {
   DEFAULT_COVER_PRESETS,
@@ -1218,9 +1219,11 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleDeleteChecklist(item.id)}
-                      className="text-xs text-slate-400 hover:text-rose-500 shrink-0 px-2 py-1"
+                      title="刪除項目"
+                      aria-label="刪除項目"
+                      className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
                     >
-                      刪除
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </li>
                 ))}
