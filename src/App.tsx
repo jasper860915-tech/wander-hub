@@ -119,7 +119,7 @@ export default function App() {
 
   const backToHub = () => {
     setActiveTripId(null);
-    setHubTab('trips');
+    setHubTab('home');
     window.location.hash = '';
     window.scrollTo({ top: 0, behavior: 'smooth' });
     fetchTripsAndStats();

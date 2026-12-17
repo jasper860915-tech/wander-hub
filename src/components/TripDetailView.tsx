@@ -597,7 +597,7 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
                 type="button"
                 onClick={onBackToHub}
                 className="w-9 h-9 rounded-xl bg-gradient-to-br from-rose-500 to-rose-600 text-white font-black text-lg flex items-center justify-center shadow-sm hover:scale-105 active:scale-95 transition shrink-0"
-                title="返回我的旅程"
+                title="回到首頁"
               >
                 W
               </button>
@@ -698,7 +698,7 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
                 {trip.subtitle || trip.title}
               </h2>
               <p className="text-[11px] sm:text-xs text-white/85">
-                支援多人即時同步註記、打卡、新增／修改景點與分帳，點擊左上角 W 可隨時返回我的旅程。
+                支援多人即時同步註記、打卡、新增／修改景點與分帳，點擊左上角 W 可隨時回到首頁。
               </p>
             </div>
           </div>

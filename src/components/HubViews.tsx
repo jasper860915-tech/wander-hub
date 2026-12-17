@@ -96,8 +96,9 @@ export const HubViews: React.FC<HubViewsProps> = ({
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => onChangeHubTab('trips')}
+            onClick={() => onChangeHubTab('home')}
             className="flex items-center gap-2.5 text-left group"
+            title="回到首頁"
           >
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-rose-500 to-rose-600 text-white font-black text-lg flex items-center justify-center shadow-sm group-hover:scale-105 transition">
               W
