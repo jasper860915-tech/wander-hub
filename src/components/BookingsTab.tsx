@@ -202,30 +202,30 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
 
                 {(b.depart_time || b.arrive_time) ? (
                   <div className="flex items-center justify-between pt-1 gap-2">
-                    <div>
-                      <p className="text-base sm:text-lg font-extrabold text-slate-900">
-                        {b.depart_time}{' '}
-                        {b.depart_sub && (
-                          <span className="text-xs font-normal text-slate-500">
-                            {b.depart_sub}
-                          </span>
-                        )}
+                    <div className="min-w-0">
+                      <p className="text-base sm:text-lg font-extrabold text-slate-900 whitespace-nowrap leading-tight">
+                        {b.depart_time}
                       </p>
+                      {b.depart_sub && (
+                        <p className="text-xs font-normal text-slate-500 mt-0.5 whitespace-nowrap">
+                          {b.depart_sub}
+                        </p>
+                      )}
                     </div>
-                    <div className="text-center px-2">
+                    <div className="text-center px-2 min-w-0">
                       <p className="text-xs font-bold text-slate-700">{b.title}</p>
                       <div className="w-16 sm:w-20 h-0.5 bg-slate-300 my-1 mx-auto" />
                       {b.price && <p className="text-[11px] text-slate-500">{b.price}</p>}
                     </div>
-                    <div className="text-right">
-                      <p className="text-base sm:text-lg font-extrabold text-slate-900">
-                        {b.arrive_time}{' '}
-                        {b.arrive_sub && (
-                          <span className="text-xs font-normal text-slate-500">
-                            {b.arrive_sub}
-                          </span>
-                        )}
+                    <div className="text-right min-w-0">
+                      <p className="text-base sm:text-lg font-extrabold text-slate-900 whitespace-nowrap leading-tight">
+                        {b.arrive_time}
                       </p>
+                      {b.arrive_sub && (
+                        <p className="text-xs font-normal text-slate-500 mt-0.5 whitespace-nowrap">
+                          {b.arrive_sub}
+                        </p>
+                      )}
                     </div>
                   </div>
                 ) : (
