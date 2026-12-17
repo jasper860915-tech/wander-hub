@@ -1,0 +1,200 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* =========================================================================
+   5-Theme System (default: snow 北海道冬日雪藍)
+   ========================================================================= */
+:root,
+html[data-theme='snow'] {
+  --bg-page: linear-gradient(160deg, #eef5fc 0%, #e4effa 55%, #edf4fb 100%);
+  --bg-solid: #ebf3fb;
+  --bg-card: #ffffff;
+  --bg-soft: #f3f7fc;
+  --bg-header: rgba(255, 255, 255, 0.88);
+  --bg-dock: rgba(255, 255, 255, 0.78);
+  --border-card: rgba(186, 210, 236, 0.72);
+  --text-main: #0f172a;
+  --text-muted: #64748b;
+  --accent: #f43f5e;
+}
+
+html[data-theme='cream'] {
+  --bg-page: linear-gradient(160deg, #faf6f0 0%, #f3ece1 55%, #f8f3eb 100%);
+  --bg-solid: #f6f0e7;
+  --bg-card: #fffdf9;
+  --bg-soft: #f5efe6;
+  --bg-header: rgba(255, 252, 246, 0.9);
+  --bg-dock: rgba(255, 252, 246, 0.82);
+  --border-card: rgba(224, 209, 190, 0.75);
+  --text-main: #292524;
+  --text-muted: #78716c;
+  --accent: #e11d48;
+}
+
+html[data-theme='sakura'] {
+  --bg-page: linear-gradient(160deg, #fff4f7 0%, #fcebf1 55%, #fff6f9 100%);
+  --bg-solid: #fdf0f4;
+  --bg-card: #ffffff;
+  --bg-soft: #fff5f8;
+  --bg-header: rgba(255, 255, 255, 0.88);
+  --bg-dock: rgba(255, 255, 255, 0.8);
+  --border-card: rgba(244, 196, 212, 0.72);
+  --text-main: #1f1722;
+  --text-muted: #7a6170;
+  --accent: #e11d48;
+}
+
+html[data-theme='light'] {
+  --bg-page: #f8fafc;
+  --bg-solid: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-soft: #f1f5f9;
+  --bg-header: rgba(255, 255, 255, 0.92);
+  --bg-dock: rgba(255, 255, 255, 0.82);
+  --border-card: #e2e8f0;
+  --text-main: #0f172a;
+  --text-muted: #64748b;
+  --accent: #f43f5e;
+}
+
+html[data-theme='dark'] {
+  --bg-page: linear-gradient(160deg, #0b1220 0%, #0f172a 55%, #111c33 100%);
+  --bg-solid: #0f172a;
+  --bg-card: #162238;
+  --bg-soft: #1e2d47;
+  --bg-header: rgba(15, 23, 42, 0.9);
+  --bg-dock: rgba(22, 34, 56, 0.82);
+  --border-card: rgba(71, 95, 134, 0.52);
+  --text-main: #f1f5f9;
+  --text-muted: #94a3b8;
+  --accent: #fb7185;
+}
+
+body {
+  background: var(--bg-page);
+  background-attachment: fixed;
+  color: var(--text-main);
+}
+
+.app-card {
+  background-color: var(--bg-card);
+  border-color: var(--border-card);
+}
+
+.app-soft {
+  background-color: var(--bg-soft);
+}
+
+.app-header {
+  background-color: var(--bg-header);
+  border-color: var(--border-card);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.glass-dock {
+  background: var(--bg-dock);
+  border: 1px solid var(--border-card);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+}
+
+/* Dark theme overrides for utility classes inside cards/inputs */
+html[data-theme='dark'] .bg-white {
+  background-color: #162238 !important;
+}
+html[data-theme='dark'] .bg-slate-50,
+html[data-theme='dark'] .bg-slate-50\/70,
+html[data-theme='dark'] .bg-slate-100 {
+  background-color: #1e2d47 !important;
+}
+html[data-theme='dark'] .border-slate-200,
+html[data-theme='dark'] .border-slate-200\/80,
+html[data-theme='dark'] .border-slate-100 {
+  border-color: rgba(71, 95, 134, 0.55) !important;
+}
+html[data-theme='dark'] .text-slate-900,
+html[data-theme='dark'] .text-slate-800 {
+  color: #f1f5f9 !important;
+}
+html[data-theme='dark'] .text-slate-700,
+html[data-theme='dark'] .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+html[data-theme='dark'] .text-slate-500,
+html[data-theme='dark'] .text-slate-400 {
+  color: #94a3b8 !important;
+}
+html[data-theme='dark'] input,
+html[data-theme='dark'] select,
+html[data-theme='dark'] textarea {
+  background-color: #0f1b30 !important;
+  color: #f1f5f9 !important;
+  border-color: rgba(71, 95, 134, 0.7) !important;
+}
+html[data-theme='dark'] .bg-amber-50 {
+  background-color: rgba(180, 83, 9, 0.22) !important;
+  border-color: rgba(245, 158, 11, 0.35) !important;
+}
+html[data-theme='dark'] .text-amber-800,
+html[data-theme='dark'] .text-amber-700 {
+  color: #fcd34d !important;
+}
+html[data-theme='dark'] .bg-rose-50 {
+  background-color: rgba(225, 29, 72, 0.18) !important;
+  border-color: rgba(251, 113, 133, 0.35) !important;
+}
+html[data-theme='dark'] .text-rose-700,
+html[data-theme='dark'] .text-rose-600 {
+  color: #fda4af !important;
+}
+html[data-theme='dark'] .bg-blue-50,
+html[data-theme='dark'] .bg-sky-50 {
+  background-color: rgba(37, 99, 235, 0.2) !important;
+  border-color: rgba(96, 165, 250, 0.35) !important;
+}
+html[data-theme='dark'] .text-blue-700,
+html[data-theme='dark'] .text-sky-700 {
+  color: #93c5fd !important;
+}
+html[data-theme='dark'] .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.2) !important;
+  border-color: rgba(52, 211, 153, 0.35) !important;
+}
+html[data-theme='dark'] .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.font-serif-display {
+  font-family: 'Playfair Display', 'Noto Sans TC', Georgia, serif;
+}
+
+/* Leaflet map container polish */
+.leaflet-container {
+  font-family: inherit;
+  z-index: 1;
+}
+
+.custom-pin-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 12px;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.35);
+}

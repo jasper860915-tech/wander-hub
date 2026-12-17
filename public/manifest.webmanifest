@@ -1,0 +1,17 @@
+{
+  "name": "我的旅程｜WanderHub",
+  "short_name": "我的旅程",
+  "description": "個人與旅伴專屬的多旅程規劃、互動地圖、行前清單與即時分帳",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#eef5fc",
+  "theme_color": "#f43f5e",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
