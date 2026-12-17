@@ -1181,17 +1181,17 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
                 />
               </div>
 
-              <form onSubmit={handleAddChecklist} className="flex gap-2">
+              <form onSubmit={handleAddChecklist} className="flex items-center gap-2">
                 <input
                   type="text"
                   value={newCheckText}
                   onChange={(e) => setNewCheckText(e.target.value)}
                   placeholder="新增待辦項目（例如：換日幣零錢夾娃娃）"
-                  className="flex-1 px-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  className="flex-1 min-w-0 w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500"
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-rose-500 text-white text-sm font-semibold hover:bg-rose-600 transition shrink-0"
+                  className="px-4 py-2 rounded-xl bg-rose-500 text-white text-sm font-semibold hover:bg-rose-600 transition shrink-0 whitespace-nowrap"
                 >
                   新增
                 </button>

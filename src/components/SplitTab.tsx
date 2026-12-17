@@ -929,7 +929,7 @@ export const SplitTab: React.FC<SplitTabProps> = ({
                             prev.map((r, i) => (i === idx ? { ...r, current: e.target.value } : r))
                           )
                         }
-                        className="flex-1 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold"
+                        className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold"
                       />
                       <button
                         type="button"
