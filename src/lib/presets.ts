@@ -1,11 +1,11 @@
-import type { HubTrip, ThemeId } from '../types';
+import type { HubTrip, HubTripDay, HubTripStop, ThemeId } from '../types';
 
 export const THEMES: { id: ThemeId; icon: string; label: string; desc: string }[] = [
-  { id: 'snow', icon: '❄️', label: '雪藍', desc: '北海道冬日雪藍' },
-  { id: 'cream', icon: '☕', label: '奶茶', desc: '日系溫潤奶茶' },
+  { id: 'snow', icon: '❄️', label: '雪藍', desc: '冬日雪藍' },
+  { id: 'cream', icon: '☕', label: '奶茶', desc: '日系奶茶' },
   { id: 'sakura', icon: '🌸', label: '雪櫻', desc: '柔粉雪櫻' },
-  { id: 'dark', icon: '🌙', label: '星空', desc: '冬夜深色模式' },
-  { id: 'light', icon: '☀️', label: '純白', desc: '簡約純白' },
+  { id: 'dark', icon: '🌙', label: '星空', desc: '冬夜星空' },
+  { id: 'light', icon: '⬜', label: '純白', desc: '簡約純白' },
 ];
 
 export const CURRENCY_PRESETS = [
@@ -66,26 +66,179 @@ export const DAY_COLORS = [
 ];
 
 export const STOP_CATEGORIES = [
-  { id: 'spot', emoji: '🐧', label: '景點／交通', badgeClass: 'bg-sky-50 text-sky-700 border-sky-200' },
-  { id: 'food', emoji: '🍣', label: '壽司與美食', badgeClass: 'bg-amber-50 text-amber-700 border-amber-200' },
-  { id: 'claw', emoji: '🧸', label: '夾娃娃機', badgeClass: 'bg-rose-50 text-rose-700 border-rose-200' },
-  { id: 'anime', emoji: '🎌', label: '動漫周邊', badgeClass: 'bg-purple-50 text-purple-700 border-purple-200' },
-  { id: 'drug', emoji: '💊', label: '藥妝／購物', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  { id: 'hotel', emoji: '🏠', label: '住宿', badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
-  { id: 'ski', emoji: '⛷️', label: '滑雪／租借', badgeClass: 'bg-cyan-50 text-cyan-700 border-cyan-200' },
+  { id: 'claw', emoji: '🧸', label: '夾娃娃機', defaultCatLabel: '夾娃娃機' },
+  { id: 'anime', emoji: '🎌', label: '動漫周邊', defaultCatLabel: '動漫周邊' },
+  { id: 'food', emoji: '🍣', label: '壽司與美食', defaultCatLabel: '壽司／美食' },
+  { id: 'spot', emoji: '🐧', label: '景點與交通', defaultCatLabel: '景點／交通' },
+  { id: 'drug', emoji: '💊', label: '藥妝／購物', defaultCatLabel: '藥妝／購物' },
+  { id: 'hotel', emoji: '🏠', label: '住宿', defaultCatLabel: '住宿' },
+  { id: 'ski', emoji: '⛷️', label: '滑雪／租借', defaultCatLabel: '滑雪／租借' },
 ];
 
-export const EXPENSE_CATEGORIES = [
-  { id: '美食', emoji: '🍜' },
-  { id: '購物', emoji: '🛍️' },
-  { id: '交通', emoji: '🚃' },
-  { id: '住宿', emoji: '🏨' },
-  { id: '門票', emoji: '🎫' },
-  { id: '超市', emoji: '🛒' },
-  { id: '娛樂', emoji: '🧸' },
-  { id: '還款', emoji: '💸' },
-  { id: '其他', emoji: '📝' },
+export function getCatBadgeClass(cat: string, catLabel?: string): string {
+  if (catLabel && catLabel.includes('備案')) {
+    return 'bg-slate-100 text-slate-600 border-dashed border-slate-300';
+  }
+  if (cat === 'claw') return 'bg-pink-50 text-pink-700 border-pink-200';
+  if (cat === 'anime') return 'bg-indigo-50 text-indigo-700 border-indigo-200';
+  if (cat === 'food') return 'bg-amber-50 text-amber-700 border-amber-200';
+  if (cat === 'drug') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  if (cat === 'hotel') return 'bg-violet-50 text-violet-700 border-violet-200';
+  if (cat === 'ski') return 'bg-cyan-50 text-cyan-700 border-cyan-200';
+  return 'bg-sky-50 text-sky-700 border-sky-200';
+}
+
+// Custom map pin icon persistence (matching original index.html)
+const CUSTOM_ICONS_KEY = 'wander_hub_custom_icons_v1';
+
+export function getCustomIconsMap(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(CUSTOM_ICONS_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+export function setCustomIconForStop(stopId: string, iconType: string): void {
+  const map = getCustomIconsMap();
+  if (!iconType || iconType === 'auto') delete map[stopId];
+  else map[stopId] = iconType;
+  try {
+    localStorage.setItem(CUSTOM_ICONS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function getPinSvg(stop: HubTripStop, overrideIcon?: string): string {
+  const custom = overrideIcon || getCustomIconsMap()[stop.id];
+  const n = (stop.name || '') + ' ' + (stop.cat_label || '');
+  const type =
+    custom && custom !== 'auto'
+      ? custom
+      : stop.cat === 'food'
+      ? 'food'
+      : stop.cat === 'claw'
+      ? 'claw'
+      : stop.cat === 'anime' || stop.cat === 'drug'
+      ? 'anime'
+      : stop.cat === 'hotel' ||
+        n.includes('住宿') ||
+        n.includes('Airbnb') ||
+        n.includes('飯店') ||
+        n.includes('INN') ||
+        n.includes('Kotoni')
+      ? 'hotel'
+      : stop.cat === 'ski' || n.includes('滑雪') || n.includes('雪具')
+      ? 'ski'
+      : n.includes('機場') || n.includes('航班') || n.includes('Skyliner')
+      ? 'plane'
+      : 'star';
+
+  if (type === 'food') {
+    return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>';
+  }
+  if (type === 'claw') {
+    return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="10" y1="12" y2="12"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="15" x2="15.01" y1="13" y2="13"/><line x1="18" x2="18.01" y1="11" y2="11"/><rect width="20" height="12" x="2" y="6" rx="2"/></svg>';
+  }
+  if (type === 'anime') {
+    return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>';
+  }
+  if (type === 'ski') {
+    return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="22"/><path d="m20 16-4-4 4-4"/><path d="m4 8 4 4-4 4"/><path d="m16 4-4 4-4-4"/><path d="m8 20 4-4 4 4"/></svg>';
+  }
+  if (type === 'plane') {
+    return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>';
+  }
+  if (type === 'hotel') {
+    return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>';
+  }
+  return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+}
+
+// Original Hokkaido day pill short labels
+const HOKKAIDO_DAY_PILL_LABELS: Record<string, string> = {
+  'hokkaido-2026__1225': '12/25 (五) 抵札幌・包車',
+  'hokkaido-2026__1226': '12/26 (六) 札幌',
+  'hokkaido-2026__1227': '12/27 (日) 包車往旭川',
+  'hokkaido-2026__1228': '12/28 (一) 旭山動物園',
+  'hokkaido-2026__1229': '12/29 (二) 滑雪 Day 1',
+  'hokkaido-2026__1230': '12/30 (三) 滑雪 Day 2',
+  'hokkaido-2026__1231': '12/31 (四) 飛東京・秋葉原',
+  'hokkaido-2026__0101': '01/01 (五) 池袋・築地壽司',
+  'hokkaido-2026__0102': '01/02 (六) 上野/澀谷・返台',
+};
+
+export function getDayPillLabel(day: HubTripDay): string {
+  if (HOKKAIDO_DAY_PILL_LABELS[day.id]) return HOKKAIDO_DAY_PILL_LABELS[day.id];
+  const shortTitle = (day.title || '')
+    .replace(/^Day\s*\d+\s*[·・|｜-]?\s*/i, '')
+    .split(/[｜|]/)[0]
+    .trim();
+  if (!shortTitle) return day.date_label;
+  return `${day.date_label} ${shortTitle.length > 10 ? shortTitle.slice(0, 10) : shortTitle}`;
+}
+
+export interface SupermarketRegionMeta {
+  id: string;
+  label: string;
+  shortLabel: string;
+  dotClass: string;
+  defaultTone: string;
+  defaultBadge: string;
+}
+
+export const HOKKAIDO_SUPERMARKET_REGIONS: SupermarketRegionMeta[] = [
+  {
+    id: 'sapporo',
+    label: '札幌（12/25–12/27 住琴似 Fine Class）',
+    shortLabel: '札幌',
+    dotClass: 'bg-blue-600',
+    defaultTone: 'blue',
+    defaultBadge: '札幌・超市',
+  },
+  {
+    id: 'asahikawa',
+    label: '旭川（12/27–12/31 住 JR INN Asahikawa）',
+    shortLabel: '旭川',
+    dotClass: 'bg-amber-500',
+    defaultTone: 'amber',
+    defaultBadge: '旭川・超市',
+  },
+  {
+    id: 'tokyo',
+    label: '東京（12/31–01/02 住台東 2 丁目 Airbnb）',
+    shortLabel: '東京',
+    dotClass: 'bg-rose-500',
+    defaultTone: 'rose',
+    defaultBadge: '東京・超市',
+  },
 ];
+
+export const EXPENSE_CAT_META: Record<string, { label: string; icon: string }> = {
+  all: { label: '全部', icon: '' },
+  food: { label: '餐飲', icon: '🍣' },
+  transit: { label: '交通', icon: '🚄' },
+  hotel: { label: '住宿', icon: '🏠' },
+  shopping: { label: '購物', icon: '🛍️' },
+  supermarket: { label: '超市', icon: '🥩' },
+  activity: { label: '滑雪門票', icon: '⛷️' },
+  settle: { label: '還款結清', icon: '🤝' },
+  other: { label: '其他', icon: '📌' },
+};
+
+// Map any legacy Chinese category labels to original keys
+export function normalizeExpenseCat(cat: string): string {
+  if (EXPENSE_CAT_META[cat]) return cat;
+  if (cat === '美食') return 'food';
+  if (cat === '交通') return 'transit';
+  if (cat === '住宿') return 'hotel';
+  if (cat === '購物') return 'shopping';
+  if (cat === '超市') return 'supermarket';
+  if (cat === '門票' || cat === '娛樂') return 'activity';
+  if (cat === '還款') return 'settle';
+  return 'other';
+}
 
 const WEEKDAYS_ZH = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -154,21 +307,56 @@ export function getTripLifecycle(trip: HubTrip): {
 export function parseCoordsFromInput(raw: string): { lat: number | null; lng: number | null } {
   const trimmed = (raw || '').trim();
   if (!trimmed) return { lat: null, lng: null };
-  // Google Maps @lat,lng or q=lat,lng or plain "lat, lng"
-  const atMatch = trimmed.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
-  if (atMatch) return { lat: parseFloat(atMatch[1]), lng: parseFloat(atMatch[2]) };
-  const qMatch = trimmed.match(/[?&](?:q|query|ll)=(-?\d+\.\d+),(-?\d+\.\d+)/);
-  if (qMatch) return { lat: parseFloat(qMatch[1]), lng: parseFloat(qMatch[2]) };
-  const plainMatch = trimmed.match(/(-?\d+\.\d+)\s*[,，\s]\s*(-?\d+\.\d+)/);
-  if (plainMatch) return { lat: parseFloat(plainMatch[1]), lng: parseFloat(plainMatch[2]) };
-  return { lat: null, lng: null };
+  let m = trimmed.match(/@(-?\d+\.\d+),\s*(-?\d+\.\d+)/);
+  if (!m) m = trimmed.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+  if (!m) m = trimmed.match(/[?&](?:q|query|ll)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/);
+  if (!m) m = trimmed.match(/(-?\d{1,3}\.\d{3,})[,\s，]+(-?\d{1,3}\.\d{3,})/);
+  if (!m) return { lat: null, lng: null };
+  const lat = parseFloat(m[1]);
+  const lng = parseFloat(m[2]);
+  if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return { lat: null, lng: null };
+  }
+  return { lat, lng };
 }
 
-export function googleMapsUrl(name: string, lat: number | null, lng: number | null): string {
+export function googleMapsStopUrl(stop: HubTripStop): string {
+  const cleanName = (stop.name || '')
+    .replace(/^(午餐備案|晚餐備案|動漫備案|晚餐首選|方案\s*[AB])：/g, '')
+    .trim();
+  let cityHint = '';
+  if (stop.day_id.endsWith('1225') || stop.day_id.endsWith('1226')) cityHint = ' 札幌';
+  else if (stop.day_id.endsWith('1227') || stop.day_id.endsWith('1228')) cityHint = ' 旭川';
+  else if (
+    stop.day_id.endsWith('1231') ||
+    stop.day_id.endsWith('0101') ||
+    stop.day_id.endsWith('0102')
+  ) {
+    cityHint = ' 東京';
+  }
+  const alreadyHasCity =
+    cleanName.includes('札幌') || cleanName.includes('旭川') || cleanName.includes('東京');
+  const query = cleanName + (alreadyHasCity ? '' : cityHint);
+  if (query.trim()) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+  }
+  if (stop.lat != null && stop.lng != null) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+      `${stop.lat},${stop.lng}`
+    )}`;
+  }
+  return 'https://www.google.com/maps';
+}
+
+export function googleMapsUrl(queryOrName: string, lat: number | null, lng: number | null): string {
+  const trimmed = (queryOrName || '').trim();
+  if (trimmed) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(trimmed)}`;
+  }
   if (lat != null && lng != null && !isNaN(lat) && !isNaN(lng)) {
     return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${lat},${lng}`)}`;
   }
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name)}`;
+  return 'https://www.google.com/maps';
 }
 
 export function uid(prefix: string): string {

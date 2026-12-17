@@ -1,23 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Check,
   CheckCircle2,
   Circle,
   Map as MapIcon,
   MapPin,
   Navigation,
   Pencil,
-  Plus,
   Search,
-  Train,
-  Trash2,
-  X,
+  TrainFront,
 } from 'lucide-react';
 import {
   DEFAULT_COVER_PRESETS,
   STOP_CATEGORIES,
   formatDateRange,
-  googleMapsUrl,
+  getCatBadgeClass,
+  getDayPillLabel,
+  googleMapsStopUrl,
+  setCustomIconForStop,
   uid,
 } from '../lib/presets';
 import { supabase } from '../lib/supabase';
@@ -63,7 +62,6 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
   theme,
   onChangeTheme,
   onBackToHub,
-  onEditTrip,
   onTripUpdated,
   onToast,
 }) => {
@@ -77,10 +75,12 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [syncOk, setSyncOk] = useState(true);
 
-  // Itinerary & map UI state
+  // Itinerary & map UI state (matching original state object)
   const [selectedDayId, setSelectedDayId] = useState<string>('all');
+  const [mapVisibleDays, setMapVisibleDays] = useState<string[]>([]);
+  const [iconVersion, setIconVersion] = useState(0);
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
-  const [mobileMapOpen, setMobileMapOpen] = useState(false);
+  const [mobileShowMap, setMobileShowMap] = useState(false);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
 
   // Places search UI
@@ -138,7 +138,13 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
           .order('created_at', { ascending: false }),
       ]);
 
-      if (dRes.data) setDays(dRes.data as HubTripDay[]);
+      if (dRes.data) {
+        const loadedDays = dRes.data as HubTripDay[];
+        setDays(loadedDays);
+        setMapVisibleDays((prev) =>
+          prev.length === 0 ? loadedDays.map((d) => d.id) : prev
+        );
+      }
       if (sRes.data) setStops(sRes.data as HubTripStop[]);
       if (bRes.data) setBookings(bRes.data as HubTripBooking[]);
       if (smRes.data) setSupermarkets(smRes.data as HubTripSupermarket[]);
@@ -155,6 +161,8 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
   useEffect(() => {
     setLoading(true);
     setSelectedDayId('all');
+    setMapVisibleDays([]);
+    setMobileShowMap(false);
     fetchAllTripData();
 
     const channel = supabase
@@ -204,7 +212,14 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
       if (!map.has(s.day_id)) map.set(s.day_id, []);
       map.get(s.day_id)!.push(s);
     });
-    map.forEach((arr) => arr.sort((a, b) => a.sort_order - b.sort_order));
+    map.forEach((arr) =>
+      arr.sort((a, b) => {
+        const oa = a.sort_order ?? 999;
+        const ob = b.sort_order ?? 999;
+        if (oa !== ob) return oa - ob;
+        return (a.time || '').localeCompare(b.time || '');
+      })
+    );
     return map;
   }, [days, stops]);
 
@@ -215,28 +230,78 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
     [days, selectedDayId]
   );
 
+  const dayMetaMap = useMemo(() => {
+    const map = new Map<string, HubTripDay>();
+    days.forEach((d) => map.set(d.id, d));
+    return map;
+  }, [days]);
+
   const filteredPlaces = useMemo(() => {
     const q = placeQuery.trim().toLowerCase();
-    return stops.filter((s) => {
-      if (placeCat !== 'all' && s.cat !== placeCat) return false;
-      if (!q) return true;
-      return [s.name, s.cat_label, s.note, s.partner_note, s.hours]
-        .join(' ')
-        .toLowerCase()
-        .includes(q);
+    const sortedAll: HubTripStop[] = [];
+    days.forEach((d) => {
+      sortedAll.push(...(stopsByDay.get(d.id) || []));
     });
-  }, [stops, placeQuery, placeCat]);
+    return sortedAll.filter((s) => {
+      const catOk = placeCat === 'all' || s.cat === placeCat;
+      const d = dayMetaMap.get(s.day_id);
+      const dayLabel = d ? d.date_label : '';
+      const textOk =
+        !q ||
+        s.name.toLowerCase().includes(q) ||
+        (s.note || '').toLowerCase().includes(q) ||
+        dayLabel.toLowerCase().includes(q);
+      return catOk && textOk;
+    });
+  }, [days, stopsByDay, dayMetaMap, placeQuery, placeCat]);
 
-  const checklistProgress = useMemo(() => {
-    if (checklist.length === 0) return 0;
-    return Math.round((checklist.filter((c) => c.done).length / checklist.length) * 100);
-  }, [checklist]);
+  const checklistDoneCount = useMemo(
+    () => checklist.filter((c) => c.done).length,
+    [checklist]
+  );
+  const checklistPct = useMemo(
+    () => (checklist.length ? Math.round((checklistDoneCount / checklist.length) * 100) : 0),
+    [checklist.length, checklistDoneCount]
+  );
+
+  const handleSelectDayPill = (dayId: string) => {
+    setSelectedDayId(dayId);
+    if (dayId === 'all') {
+      setMapVisibleDays(days.map((d) => d.id));
+    } else {
+      setMapVisibleDays([dayId]);
+    }
+  };
+
+  const handleToggleAllMapDays = () => {
+    if (mapVisibleDays.length === days.length) {
+      setMapVisibleDays(selectedDayId !== 'all' ? [selectedDayId] : []);
+    } else {
+      setMapVisibleDays(days.map((d) => d.id));
+    }
+  };
+
+  const handleToggleMapDay = (dayId: string) => {
+    setMapVisibleDays((prev) =>
+      prev.includes(dayId) ? prev.filter((id) => id !== dayId) : [...prev, dayId]
+    );
+  };
+
+  const handleFocusStop = (stop: HubTripStop) => {
+    if (stop.lat == null || stop.lng == null) return;
+    if (window.innerWidth < 1024 && !mobileShowMap) setMobileShowMap(true);
+    setFocusTarget({
+      stopId: stop.id,
+      lat: stop.lat,
+      lng: stop.lng,
+      label: stop.name,
+      ts: Date.now(),
+    });
+  };
 
   const handleFocusLocation = (lat: number, lng: number, label: string) => {
+    if (window.innerWidth < 1024 && !mobileShowMap) setMobileShowMap(true);
     setFocusTarget({ lat, lng, label, ts: Date.now() });
-    if (window.innerWidth < 1024) {
-      setMobileMapOpen(true);
-    }
   };
 
   // ==================== STOP CRUD ====================
@@ -298,7 +363,9 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
       const { error } = await supabase.from('hub_trip_stops').upsert(reindexed);
       if (error) throw error;
 
-      // Also reindex old day if moved across days
+      setCustomIconForStop(newId, values.pin_icon);
+      setIconVersion((v) => v + 1);
+
       if (editingStop && editingStop.day_id !== values.day_id) {
         const oldList = (stopsByDay.get(editingStop.day_id) || [])
           .filter((s) => s.id !== editingStop.id)
@@ -310,7 +377,7 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
 
       setStopModalOpen(false);
       await fetchAllTripData();
-      onToast(editingStop ? '已更新景點與排序' : '已新增景點並同步雲端');
+      onToast(editingStop ? '已更新景點與排序並同步' : '已新增景點並同步雲端');
     } catch {
       onToast('儲存景點失敗，請重試');
     } finally {
@@ -334,7 +401,7 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
       .from('hub_trip_stops')
       .update({ partner_note: text, updated_at: new Date().toISOString() })
       .eq('id', stop.id);
-    if (!error) onToast('旅伴註記已同步');
+    if (!error) onToast('已儲存旅伴註記並同步');
   };
 
   // ==================== DAY CRUD ====================
@@ -349,33 +416,28 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
     setSavingDay(true);
     try {
       if (editingDay) {
-        const { error } = await supabase
-          .from('hub_trip_days')
-          .update(values)
-          .eq('id', editingDay.id);
-        if (error) throw error;
+        await supabase.from('hub_trip_days').update(values).eq('id', editingDay.id);
         onToast('已更新當日設定');
       } else {
         const nextIndex = days.length > 0 ? Math.max(...days.map((d) => d.day_index)) + 1 : 1;
-        const { error } = await supabase.from('hub_trip_days').insert({
-          id: uid('day'),
+        const newId = uid('day');
+        await supabase.from('hub_trip_days').insert({
+          id: newId,
           trip_id: trip.id,
           day_index: nextIndex,
           ...values,
         });
-        if (error) throw error;
+        setMapVisibleDays((prev) => [...prev, newId]);
         onToast('已新增一天行程');
       }
       setDayModalOpen(false);
       await fetchAllTripData();
-    } catch {
-      onToast('儲存日期失敗');
     } finally {
       setSavingDay(false);
     }
   };
 
-  // ==================== BOOKINGS CRUD ====================
+  // ==================== BOOKINGS / SUPERMARKETS / CHECKLIST / SPLIT ====================
   const handleSaveBooking = async (
     editing: HubTripBooking | null,
     values: BookingFormValues
@@ -395,7 +457,6 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
     await fetchAllTripData();
   };
 
-  // ==================== SUPERMARKETS CRUD ====================
   const handleSaveSupermarket = async (
     editing: HubTripSupermarket | null,
     values: SupermarketFormValues
@@ -430,7 +491,6 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
     onToast('超市備註已同步');
   };
 
-  // ==================== CHECKLIST CRUD ====================
   const handleAddChecklist = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = newCheckText.trim();
@@ -456,7 +516,6 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
     await supabase.from('hub_trip_checklist').delete().eq('id', id);
   };
 
-  // ==================== SPLIT CRUD ====================
   const handleUpdateTripSplitSettings = async (rate: number, members: string[]) => {
     const { data, error } = await supabase
       .from('hub_trips')
@@ -466,14 +525,11 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
       .single();
     if (!error && data) {
       onTripUpdated(data as HubTrip);
-      onToast('分帳設定已同步');
+      onToast('已儲存成員與匯率並同步');
     }
   };
 
   const handleRenameMember = async (oldName: string, newName: string) => {
-    const nextMembers = (trip.members || []).map((m) => (m === oldName ? newName : m));
-    await handleUpdateTripSplitSettings(trip.exchange_rate, nextMembers);
-
     const affected = expenses.filter(
       (ex) => ex.payer === oldName || (ex.shares && oldName in ex.shares)
     );
@@ -493,7 +549,6 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
         .eq('id', ex.id);
     }
     await fetchAllTripData();
-    onToast(`已將「${oldName}」更名為「${newName}」`);
   };
 
   const handleSaveExpense = async (
@@ -505,26 +560,25 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
         .from('hub_trip_expenses')
         .update({ ...values, updated_at: new Date().toISOString() })
         .eq('id', editing.id);
-      onToast('已更新消費紀錄');
+      onToast('已更新消費紀錄並同步');
     } else {
       await supabase.from('hub_trip_expenses').insert({
         id: uid('exp'),
         trip_id: trip.id,
         ...values,
       });
-      onToast('已新增消費紀錄');
+      onToast('已新增消費紀錄並同步');
     }
     await fetchAllTripData();
   };
 
-  // ==================== SHARED 2-STEP DELETE ====================
   const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
     setDeleting(true);
     try {
       if (pendingDelete.kind === 'stop') {
         await supabase.from('hub_trip_stops').delete().eq('id', pendingDelete.item.id);
-        onToast('已刪除景點');
+        onToast('已刪除行程景點');
       } else if (pendingDelete.kind === 'day') {
         await supabase.from('hub_trip_days').delete().eq('id', pendingDelete.item.id);
         if (selectedDayId === pendingDelete.item.id) setSelectedDayId('all');
@@ -546,35 +600,33 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
     }
   };
 
-  // ==================== CSV EXPORT ====================
-  const handleExportItineraryCsv = () => {
-    const dayMap = new Map(days.map((d) => [d.id, d]));
-    const header = ['日期', '時間', '分類', '景點名稱', '營業時間', '說明', '旅伴註記', '已打卡'];
-    const rows = stops.map((s) => {
-      const d = dayMap.get(s.day_id);
-      return [
-        d ? `${d.day_date} ${d.date_label}` : '',
-        s.time,
-        s.cat_label,
-        s.name,
-        s.hours,
-        s.note,
-        s.partner_note,
-        s.visited ? '是' : '否',
-      ];
+  const handleExportMyMapsCsv = () => {
+    const rows = [['日期', '順序', '時間', '分類', '店名', '營業時間', '備註', '緯度', '經度']];
+    days.forEach((d) => {
+      const dayStops = stopsByDay.get(d.id) || [];
+      dayStops.forEach((s, idx) => {
+        rows.push([
+          d.date_label,
+          String(idx + 1),
+          s.time || '',
+          s.cat_label || '',
+          s.name || '',
+          s.hours || '',
+          (s.note || '') + (s.partner_note ? ' ｜註記：' + s.partner_note : ''),
+          s.lat != null ? String(s.lat) : '',
+          s.lng != null ? String(s.lng) : '',
+        ]);
+      });
     });
     const csv =
       '\uFEFF' +
-      [header, ...rows]
-        .map((r) => r.map((c) => `"${String(c || '').replace(/"/g, '""')}"`).join(','))
-        .join('\n');
+      rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url;
-    a.download = `${trip.title}-行程表.csv`;
+    a.href = URL.createObjectURL(blob);
+    a.download = `${trip.id}_mymaps.csv`;
     a.click();
-    URL.revokeObjectURL(url);
+    onToast('已匯出 CSV（可直接匯入 Google My Maps）');
   };
 
   const navTabs: { id: TripDetailTab; label: string }[] = [
@@ -588,40 +640,40 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
 
   return (
     <div className="min-h-screen flex flex-col">
-      {/* Top Sticky Header — Clicking left W returns to My Trips Hub */}
-      <header className="sticky top-0 z-30 app-header border-b">
-        <div className="max-w-[1440px] mx-auto px-3.5 sm:px-6 py-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
+      {/* Top Navigation Bar (100% Original Layout — Clicking W returns to Home) */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-2 lg:py-0 lg:h-14 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-3">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
                 onClick={onBackToHub}
-                className="w-9 h-9 rounded-xl bg-gradient-to-br from-rose-500 to-rose-600 text-white font-black text-lg flex items-center justify-center shadow-sm hover:scale-105 active:scale-95 transition shrink-0"
                 title="回到首頁"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-rose-500 text-white font-bold text-sm shrink-0 hover:bg-rose-600 transition cursor-pointer"
               >
                 W
               </button>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h1 className="text-sm sm:text-base font-extrabold text-slate-900 truncate">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
                     {trip.title}
                   </h1>
                   <span
-                    className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border shrink-0 ${
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border shrink-0 ${
                       syncOk
                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                         : 'bg-amber-50 text-amber-700 border-amber-200'
                     }`}
                   >
                     <span
-                      className={`w-2 h-2 rounded-full ${
+                      className={`w-1.5 h-1.5 rounded-full ${
                         syncOk ? 'bg-emerald-500' : 'bg-amber-500'
                       }`}
                     />
-                    {syncOk ? '雲端即時同步中' : '重新連線中'}
+                    {syncOk ? '雲端即時同步中' : '離線快取'}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-500 truncate">
+                <p className="text-[11px] text-slate-500 hidden sm:block">
                   {formatDateRange(trip.start_date, trip.end_date)}
                   {trip.location ? ` · ${trip.location}` : ''}
                 </p>
@@ -632,28 +684,30 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
               <ThemeSwitcher theme={theme} onChange={onChangeTheme} />
               <button
                 type="button"
-                onClick={() => setMobileMapOpen(true)}
-                className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold whitespace-nowrap"
+                onClick={() => setMobileShowMap((v) => !v)}
+                className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-50 text-rose-600 text-xs font-semibold border border-rose-200 shrink-0"
               >
                 <MapIcon className="w-3.5 h-3.5" />
-                地圖
+                <span>{mobileShowMap ? '返回行程' : '地圖'}</span>
               </button>
             </div>
           </div>
 
-          {/* 6 Tabs (3x2 mobile grid, horizontal desktop) */}
-          <nav className="grid grid-cols-3 sm:flex sm:items-center gap-1.5">
+          <nav className="grid grid-cols-3 lg:flex items-center gap-1" aria-label="主導覽">
             {navTabs.map((t) => {
               const active = activeTab === t.id;
               return (
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setActiveTab(t.id)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap text-center ${
+                  onClick={() => {
+                    setActiveTab(t.id);
+                    setMobileShowMap(false);
+                  }}
+                  className={`tab-btn px-1.5 sm:px-3 py-1.5 rounded-full text-[11px] sm:text-sm font-semibold whitespace-nowrap text-center transition ${
                     active
-                      ? 'bg-slate-900 text-white shadow-sm'
-                      : 'text-slate-600 hover:bg-slate-100/80'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
                   }`}
                 >
                   {t.label}
@@ -664,41 +718,40 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
         </div>
       </header>
 
-      {/* Main Content + Desktop Sticky Map */}
+      {/* Main Content */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12">
-        <section className="lg:col-span-7 p-4 sm:p-6 pb-16 space-y-6">
-          {/* Hero Banner — Same cover image as "我的旅程" card */}
+        {/* Left Content Pane (exact id="leftPane" for theme CSS!) */}
+        <section
+          id="leftPane"
+          className={`${
+            mobileShowMap ? 'hidden lg:block' : 'block'
+          } lg:col-span-7 xl:col-span-7 p-4 sm:p-6 pb-24 lg:pb-6 space-y-6`}
+        >
+          {/* Hero Banner (Exact Original — clean photo, no floating overlay button) */}
           <div className="relative rounded-2xl overflow-hidden shadow-md border border-slate-200 bg-slate-900">
             <img
               src={trip.cover_url || DEFAULT_COVER_PRESETS[0].url}
               alt={trip.title}
-              className="w-full h-44 sm:h-52 object-cover opacity-90"
+              className="w-full h-44 sm:h-52 object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-900/35 to-transparent" />
-            <button
-              type="button"
-              onClick={() => onEditTrip(trip)}
-              className="absolute top-3 right-3 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-black/45 hover:bg-white text-white hover:text-slate-900 backdrop-blur-md text-[11px] font-bold transition"
-              title="編輯旅程封面與設定"
-            >
-              <Pencil className="w-3 h-3" />
-              編輯封面
-            </button>
-            <div className="absolute bottom-4 left-4 right-4 text-white space-y-1.5">
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
-                <span className="px-2.5 py-0.5 rounded-full bg-rose-500">雲端共編版</span>
-                <span className="px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur">
+            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-900/35 to-transparent" />
+            <div className="absolute bottom-0 left-0 right-0 p-4 sm:p-6 text-white">
+              <div className="flex flex-wrap items-center gap-2 mb-2">
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500 text-white">
+                  雲端共編版
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/20 backdrop-blur">
                   {trip.travelers}
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/85">
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/90 text-white">
                   已打卡 {visitedCount} / {stops.length} 站
                 </span>
               </div>
-              <h2 className="text-lg sm:text-2xl font-extrabold tracking-tight leading-snug">
+              <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight">
                 {trip.subtitle || trip.title}
               </h2>
-              <p className="text-[11px] sm:text-xs text-white/85">
-                支援多人即時同步註記、打卡、新增／修改景點與分帳，點擊左上角 W 可隨時回到首頁。
+              <p className="text-xs sm:text-sm text-slate-200 mt-1">
+                支援多人即時同步註記、打卡與網頁內直接新增／修改景點，部署後無需重複上傳程式碼。
               </p>
             </div>
           </div>
@@ -708,42 +761,38 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
               {[1, 2].map((i) => (
                 <div
                   key={i}
-                  className="h-40 rounded-2xl bg-white/80 border border-slate-200 animate-pulse"
+                  className="h-44 rounded-2xl bg-white/80 border border-slate-200 animate-pulse"
                 />
               ))}
             </div>
           ) : activeTab === 'itinerary' ? (
-            /* ================= TAB 1: ITINERARY ================= */
+            /* ================= TAB 1: ITINERARY (100% Original) ================= */
             <div className="space-y-5">
-              {/* Day Quick Pills + Add Day */}
+              {/* Day Selector Pills (Exact Rose Active Style + Short Titles) */}
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
                 <button
                   type="button"
-                  onClick={() => setSelectedDayId('all')}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
+                  onClick={() => handleSelectDayPill('all')}
+                  className={`day-pill px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition ${
                     selectedDayId === 'all'
-                      ? 'bg-slate-900 text-white shadow-sm'
-                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                      ? 'bg-rose-500 text-white shadow-sm'
+                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
                   }`}
                 >
-                  全部天數 ({days.length})
+                  全部 {days.length} 天
                 </button>
                 {days.map((d) => (
                   <button
                     key={d.id}
                     type="button"
-                    onClick={() => setSelectedDayId(d.id)}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
+                    onClick={() => handleSelectDayPill(d.id)}
+                    className={`day-pill px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition ${
                       selectedDayId === d.id
-                        ? 'bg-slate-900 text-white shadow-sm'
-                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                        ? 'bg-rose-500 text-white shadow-sm'
+                        : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    <span
-                      className="w-2 h-2 rounded-full"
-                      style={{ backgroundColor: d.color }}
-                    />
-                    {d.date_label}
+                    {getDayPillLabel(d)}
                   </button>
                 ))}
                 <button
@@ -752,161 +801,128 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
                     setEditingDay(null);
                     setDayModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold hover:bg-rose-100 whitespace-nowrap"
+                  className="px-3 py-1.5 rounded-full text-xs font-semibold bg-white text-rose-600 border border-dashed border-rose-300 hover:bg-rose-50 whitespace-nowrap transition"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  新增一天
+                  ＋ 新增一天
                 </button>
               </div>
 
-              {/* Day Sections */}
-              {filteredDays.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center space-y-2">
-                  <p className="text-sm font-bold text-slate-700">這趟旅程還沒有日期行程</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingDay(null);
-                      setDayModalOpen(true);
-                    }}
-                    className="px-4 py-2 rounded-full bg-rose-500 text-white text-xs font-bold"
-                  >
-                    ＋ 新增第一天
-                  </button>
-                </div>
-              ) : (
-                filteredDays.map((day) => {
+              {/* Day Cards Container (Exact 5:7 Horizontal Split!) */}
+              <div className="space-y-6">
+                {filteredDays.map((day) => {
                   const dayStops = stopsByDay.get(day.id) || [];
+                  const dayImage = day.cover_url || trip.cover_url || DEFAULT_COVER_PRESETS[0].url;
                   return (
-                    <div
+                    <article
                       key={day.id}
                       className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"
                     >
-                      {/* Optional Day Banner */}
-                      {day.cover_url && (
-                        <div className="relative h-32 sm:h-40 bg-slate-900 overflow-hidden">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 border-b border-slate-100">
+                        <div className="sm:col-span-5 h-44 sm:h-auto">
                           <img
-                            src={day.cover_url}
+                            src={dayImage}
                             alt={day.title}
                             className="w-full h-full object-cover"
                           />
-                          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-transparent to-transparent" />
-                          <span
-                            className="absolute top-3 left-3 px-2.5 py-1 rounded-full text-white text-[11px] font-extrabold shadow"
-                            style={{ backgroundColor: day.color }}
-                          >
-                            Day {day.day_index} · {day.date_label}
-                          </span>
                         </div>
-                      )}
-
-                      {/* Day Header */}
-                      <div className="p-4 sm:p-5 border-b border-slate-100 space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            {!day.cover_url && (
+                        <div className="sm:col-span-7 p-4 sm:p-5 flex flex-col justify-between space-y-2.5">
+                          <div>
+                            <div className="flex items-center justify-between gap-2 mb-1">
                               <span
-                                className="inline-block px-2.5 py-0.5 rounded-full text-white text-[11px] font-extrabold mb-1.5"
+                                className="px-2.5 py-0.5 rounded-full text-xs font-bold text-white"
                                 style={{ backgroundColor: day.color }}
                               >
-                                Day {day.day_index} · {day.date_label}
+                                {day.date_label}
                               </span>
-                            )}
-                            <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openAddStop(day.id)}
+                                  className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 border border-rose-200 text-xs font-semibold hover:bg-rose-100 transition"
+                                >
+                                  ＋ 新增景點
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingDay(day);
+                                    setDayModalOpen(true);
+                                  }}
+                                  title="編輯當日標題或圖片"
+                                  className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 transition"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                            <h3 className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug">
                               {day.title}
                             </h3>
                             {day.subtitle && (
-                              <p className="text-xs text-slate-600 mt-0.5">{day.subtitle}</p>
+                              <p className="text-xs text-slate-600 mt-1">{day.subtitle}</p>
                             )}
                           </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => openAddStop(day.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold hover:bg-rose-100 transition whitespace-nowrap"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              景點
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingDay(day);
-                                setDayModalOpen(true);
-                              }}
-                              className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                              title="編輯當日資訊"
-                            >
-                              <Pencil className="w-4 h-4" />
-                            </button>
-                          </div>
+                          {day.transit_summary && (
+                            <div className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-700 flex items-start gap-2">
+                              <TrainFront className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                              <span>{day.transit_summary}</span>
+                            </div>
+                          )}
                         </div>
-
-                        {day.transit_summary && (
-                          <div className="flex items-center gap-2 text-xs text-slate-600 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2">
-                            <Train className="w-4 h-4 text-slate-500 shrink-0" />
-                            <span>{day.transit_summary}</span>
-                          </div>
-                        )}
                       </div>
 
-                      {/* Day Stops */}
-                      <div className="p-3.5 sm:p-4 space-y-3">
+                      <div className="p-4 sm:p-5 space-y-3">
                         {dayStops.length === 0 ? (
                           <div className="text-center py-6 text-xs text-slate-400">
-                            這一天還沒有安排景點，點右上角「＋ 景點」開始新增！
+                            尚無景點，點右上角「＋ 新增景點」開始規劃這一天。
                           </div>
                         ) : (
                           dayStops.map((stop, idx) => {
-                            const catInfo =
-                              STOP_CATEGORIES.find((c) => c.id === stop.cat) || STOP_CATEGORIES[0];
+                            const isDone = Boolean(stop.visited);
                             const noteVal =
                               noteDrafts[stop.id] !== undefined
                                 ? noteDrafts[stop.id]
                                 : stop.partner_note || '';
+
                             return (
                               <div
                                 key={stop.id}
-                                className={`rounded-2xl p-3.5 sm:p-4 transition ${
-                                  stop.is_backup
-                                    ? 'border-2 border-dashed border-slate-300 bg-slate-50/70'
-                                    : 'border border-slate-200 bg-white shadow-sm'
-                                } ${stop.visited ? 'opacity-75' : ''}`}
+                                className={`rounded-xl border ${
+                                  isDone
+                                    ? 'border-emerald-200 bg-emerald-50/40'
+                                    : 'border-slate-200 bg-white'
+                                } p-3.5 transition hover:shadow-sm`}
                               >
-                                <div className="flex items-start gap-3">
-                                  <div
-                                    className="w-7 h-7 rounded-full text-white font-extrabold text-xs flex items-center justify-center shrink-0 mt-0.5 shadow-sm"
-                                    style={{ backgroundColor: day.color }}
-                                  >
-                                    {idx + 1}
-                                  </div>
-
-                                  <div className="min-w-0 flex-1 space-y-2">
-                                    {/* Time + Category + Hours */}
-                                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                                      {stop.time && (
-                                        <span className="font-extrabold text-slate-700">
+                                <div className="flex items-start justify-between gap-3">
+                                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                                    <span
+                                      className="w-6 h-6 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5"
+                                      style={{ backgroundColor: day.color }}
+                                    >
+                                      {idx + 1}
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-xs font-bold text-slate-500">
                                           {stop.time}
                                         </span>
-                                      )}
-                                      <span
-                                        className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${catInfo.badgeClass}`}
-                                      >
-                                        {stop.is_backup ? '備案 · ' : ''}
-                                        {stop.cat_label || catInfo.label}
-                                      </span>
-                                      {stop.hours && (
-                                        <span className="text-[11px] text-slate-500">
-                                          {stop.hours}
+                                        <span
+                                          className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${getCatBadgeClass(
+                                            stop.cat,
+                                            stop.cat_label
+                                          )}`}
+                                        >
+                                          {stop.cat_label}
                                         </span>
-                                      )}
-                                    </div>
-
-                                    {/* Title & Note */}
-                                    <div>
+                                        <span className="text-[11px] text-slate-500">
+                                          {stop.hours || ''}
+                                        </span>
+                                      </div>
                                       <h4
-                                        className={`text-sm sm:text-base font-extrabold text-slate-900 leading-snug ${
-                                          stop.visited ? 'line-through text-slate-500' : ''
+                                        className={`text-sm font-bold mt-1 ${
+                                          isDone
+                                            ? 'line-through text-slate-500'
+                                            : 'text-slate-900'
                                         }`}
                                       >
                                         {stop.name}
@@ -916,94 +932,94 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
                                           {stop.note}
                                         </p>
                                       )}
-                                    </div>
-
-                                    {/* Partner Shared Note */}
-                                    <div className="flex items-center gap-1.5">
-                                      <input
-                                        type="text"
-                                        value={noteVal}
-                                        onChange={(e) =>
-                                          setNoteDrafts((prev) => ({
-                                            ...prev,
-                                            [stop.id]: e.target.value,
-                                          }))
-                                        }
-                                        placeholder="寫下旅伴共用註記（例如：這家我想去！）"
-                                        className="flex-1 min-w-0 px-3 py-1.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500"
-                                      />
-                                      <button
-                                        type="button"
-                                        onClick={() => handleSaveStopPartnerNote(stop)}
-                                        className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-700 shrink-0 transition"
-                                      >
-                                        儲存註記
-                                      </button>
-                                    </div>
-
-                                    {/* Bottom Action Row — single row on mobile + pencil at bottom-right */}
-                                    <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-100 flex-nowrap">
-                                      <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar">
-                                        <a
-                                          href={googleMapsUrl(stop.name, stop.lat, stop.lng)}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200/60 text-xs font-bold hover:bg-blue-100 whitespace-nowrap shrink-0 transition"
-                                        >
-                                          <Navigation className="w-3.5 h-3.5" />
-                                          Google 導航
-                                        </a>
-                                        {stop.lat != null && stop.lng != null && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              handleFocusLocation(stop.lat!, stop.lng!, stop.name)
+                                      <div className="mt-2.5 flex items-center gap-1.5">
+                                        <input
+                                          type="text"
+                                          value={noteVal}
+                                          onChange={(e) =>
+                                            setNoteDrafts((prev) => ({
+                                              ...prev,
+                                              [stop.id]: e.target.value,
+                                            }))
+                                          }
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                              e.preventDefault();
+                                              handleSaveStopPartnerNote(stop);
                                             }
-                                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold hover:bg-slate-200 whitespace-nowrap shrink-0 transition"
-                                          >
-                                            <MapPin className="w-3.5 h-3.5" />
-                                            <span className="sm:hidden">看地圖</span>
-                                            <span className="hidden sm:inline">在地圖查看</span>
-                                          </button>
-                                        )}
+                                          }}
+                                          placeholder="寫下旅伴共用註記（例如：這家我想去！）"
+                                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs focus:outline-none focus:ring-1 focus:ring-rose-400"
+                                        />
                                         <button
                                           type="button"
-                                          onClick={() => handleToggleVisited(stop)}
-                                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 transition ${
-                                            stop.visited
-                                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                                          }`}
+                                          onClick={() => handleSaveStopPartnerNote(stop)}
+                                          className="px-2.5 py-1.5 rounded-lg bg-slate-800 text-white text-[11px] font-semibold hover:bg-slate-700 shrink-0"
                                         >
-                                          {stop.visited ? (
-                                            <CheckCircle2 className="w-3.5 h-3.5" />
-                                          ) : (
-                                            <Circle className="w-3.5 h-3.5" />
-                                          )}
-                                          {stop.visited ? '已逛完' : '標記已逛'}
+                                          儲存註記
                                         </button>
                                       </div>
-
-                                      <button
-                                        type="button"
-                                        onClick={() => openEditStop(stop)}
-                                        className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 shrink-0 transition"
-                                        title="編輯景點、排序或刪除"
-                                      >
-                                        <Pencil className="w-4 h-4" />
-                                      </button>
                                     </div>
                                   </div>
+                                </div>
+
+                                {/* Exact Original Right-Aligned Action Row */}
+                                <div className="flex items-center justify-end gap-1 sm:gap-1.5 flex-nowrap mt-2.5 pt-2 border-t border-slate-100">
+                                  <a
+                                    href={googleMapsStopUrl(stop)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 transition whitespace-nowrap"
+                                  >
+                                    <Navigation className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                                    Google 導航
+                                  </a>
+                                  {stop.lat != null && stop.lng != null && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleFocusStop(stop)}
+                                      className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition whitespace-nowrap"
+                                    >
+                                      <MapPin className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                                      <span className="sm:hidden">看地圖</span>
+                                      <span className="hidden sm:inline">在地圖查看</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleVisited(stop)}
+                                    className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition whitespace-nowrap ${
+                                      isDone
+                                        ? 'bg-emerald-600 text-white'
+                                        : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    {isDone ? (
+                                      <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                                    ) : (
+                                      <Circle className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                                    )}
+                                    {isDone ? '已打卡' : '標記已逛'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditStop(stop)}
+                                    title="編輯行程（可調整順位或刪除）"
+                                    aria-label="編輯行程"
+                                    className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-500 hover:text-slate-800 bg-slate-50 hover:bg-slate-200 border border-slate-200 transition shrink-0"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
                                 </div>
                               </div>
                             );
                           })
                         )}
                       </div>
-                    </div>
+                    </article>
                   );
-                })
-              )}
+                })}
+              </div>
             </div>
           ) : activeTab === 'bookings' ? (
             <BookingsTab
@@ -1013,111 +1029,130 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
               onRequestDeleteBooking={(item) => setPendingDelete({ kind: 'booking', item })}
             />
           ) : activeTab === 'places' ? (
-            /* ================= TAB 3: PLACES DIRECTORY ================= */
+            /* ================= TAB 3: PLACES DIRECTORY (100% Original) ================= */
             <div className="space-y-4">
               <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={placeQuery}
-                    onChange={(e) => setPlaceQuery(e.target.value)}
-                    placeholder="搜尋店名或關鍵字（如：壽司、燒肉、景點）"
-                    className="w-full pl-9 pr-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500"
-                  />
-                </div>
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                  <button
-                    type="button"
-                    onClick={() => setPlaceCat('all')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap ${
-                      placeCat === 'all'
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
-                  >
-                    全部 ({stops.length})
-                  </button>
-                  {STOP_CATEGORIES.map((c) => (
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={placeQuery}
+                      onChange={(e) => setPlaceQuery(e.target.value)}
+                      placeholder="搜尋店名或關鍵字（如：壽司、GiGO、燒肉、札幌）"
+                      className="w-full pl-9 pr-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                     <button
-                      key={c.id}
                       type="button"
-                      onClick={() => setPlaceCat(c.id)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap ${
-                        placeCat === c.id
+                      onClick={() => setPlaceCat('all')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${
+                        placeCat === 'all'
                           ? 'bg-slate-900 text-white'
                           : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                       }`}
                     >
-                      {c.emoji} {c.label}
+                      全部
                     </button>
-                  ))}
+                    {STOP_CATEGORIES.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setPlaceCat(c.id)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${
+                          placeCat === c.id
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {c.emoji} {c.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {filteredPlaces.map((stop) => {
-                  const day = days.find((d) => d.id === stop.day_id);
-                  return (
-                    <div
-                      key={stop.id}
-                      className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col justify-between gap-2.5"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-2 text-[11px]">
-                          <span className="font-bold text-rose-600">
-                            {day ? day.date_label : ''} {stop.time}
-                          </span>
-                          <span className="text-slate-400">{stop.cat_label}</span>
-                        </div>
-                        <h4 className="text-sm font-extrabold text-slate-900 mt-1">{stop.name}</h4>
-                        {stop.hours && (
-                          <p className="text-[11px] text-slate-500 mt-0.5">{stop.hours}</p>
-                        )}
-                        {stop.note && (
-                          <p className="text-xs text-slate-600 mt-1 line-clamp-2">{stop.note}</p>
-                        )}
-                      </div>
-                      <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                        <div className="flex items-center gap-1.5">
-                          <a
-                            href={googleMapsUrl(stop.name, stop.lat, stop.lng)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 text-xs font-bold"
-                          >
-                            導航
-                          </a>
-                          {stop.lat != null && stop.lng != null && (
-                            <button
-                              type="button"
-                              onClick={() => handleFocusLocation(stop.lat!, stop.lng!, stop.name)}
-                              className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold"
+                {filteredPlaces.length === 0 ? (
+                  <div className="col-span-full text-center py-10 text-sm text-slate-500 bg-white rounded-2xl border border-slate-200">
+                    找不到符合「{placeQuery}」的地點
+                  </div>
+                ) : (
+                  filteredPlaces.map((s) => {
+                    const day = dayMetaMap.get(s.day_id);
+                    return (
+                      <div
+                        key={s.id}
+                        className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col justify-between space-y-3"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <span
+                              className="px-2 py-0.5 rounded-full text-[11px] font-bold text-white"
+                              style={{ backgroundColor: day?.color || '#2563eb' }}
                             >
-                              看地圖
-                            </button>
+                              {day?.date_label || ''}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${getCatBadgeClass(
+                                s.cat,
+                                s.cat_label
+                              )}`}
+                            >
+                              {s.cat_label}
+                            </span>
+                          </div>
+                          <h4 className="text-sm font-bold text-slate-900">{s.name}</h4>
+                          <p className="text-[11px] text-slate-500 mt-0.5">{s.hours || ''}</p>
+                          <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                            {s.note || ''}
+                          </p>
+                          {s.partner_note && (
+                            <p className="text-xs text-rose-700 bg-rose-50 px-2 py-1 rounded-md mt-2">
+                              💬 註記：{s.partner_note}
+                            </p>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => openEditStop(stop)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                          <div className="flex items-center gap-3">
+                            {s.lat != null && s.lng != null && (
+                              <button
+                                type="button"
+                                onClick={() => handleFocusStop(s)}
+                                className="text-xs font-semibold text-rose-600 hover:underline"
+                              >
+                                在地圖定位
+                              </button>
+                            )}
+                            <a
+                              href={googleMapsStopUrl(s)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-xs font-semibold text-blue-600 hover:underline"
+                            >
+                              Google 導航 ↗
+                            </a>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleVisited(s)}
+                            className={`text-xs font-semibold ${
+                              s.visited ? 'text-emerald-600' : 'text-slate-500'
+                            }`}
+                          >
+                            {s.visited ? '✓ 已打卡' : '標記已逛'}
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-                {filteredPlaces.length === 0 && (
-                  <div className="sm:col-span-2 text-center py-8 text-xs text-slate-500">
-                    沒有符合條件的店家或景點
-                  </div>
+                    );
+                  })
                 )}
               </div>
             </div>
           ) : activeTab === 'supermarkets' ? (
             <SupermarketsTab
+              tripId={trip.id}
               tip={trip.supermarket_tip}
               supermarkets={supermarkets}
               onFocusLocation={handleFocusLocation}
@@ -1128,23 +1163,21 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
               }
             />
           ) : activeTab === 'checklist' ? (
-            /* ================= TAB 5: CHECKLIST ================= */
+            /* ================= TAB 5: CHECKLIST (100% Original) ================= */
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
-                    行前與現場必備清單
-                  </h3>
-                  <p className="text-xs text-slate-500">與旅伴即時同步勾選進度</p>
+                  <h3 className="text-lg font-bold text-slate-900">行前與現場必備清單</h3>
+                  <p className="text-xs text-slate-500">已接上雲端後將自動與旅伴即時同步</p>
                 </div>
-                <span className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  {checklistProgress}%
+                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700">
+                  {checklistPct}% ({checklistDoneCount}/{checklist.length})
                 </span>
               </div>
               <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-emerald-500 transition-all duration-300"
-                  style={{ width: `${checklistProgress}%` }}
+                  style={{ width: `${checklistPct}%` }}
                 />
               </div>
 
@@ -1153,65 +1186,50 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
                   type="text"
                   value={newCheckText}
                   onChange={(e) => setNewCheckText(e.target.value)}
-                  placeholder="新增待辦項目（例如：護照、Visit Japan Web、網卡）"
+                  placeholder="新增待辦項目（例如：換日幣零錢夾娃娃）"
                   className="flex-1 px-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500"
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-rose-500 text-white text-sm font-bold hover:bg-rose-600 transition shrink-0"
+                  className="px-4 py-2 rounded-xl bg-rose-500 text-white text-sm font-semibold hover:bg-rose-600 transition shrink-0"
                 >
                   新增
                 </button>
               </form>
 
-              <div className="space-y-2">
+              <ul className="divide-y divide-slate-100">
                 {checklist.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleToggleChecklist(item)}
-                      className="flex items-center gap-2.5 text-left flex-1 min-w-0"
-                    >
+                  <li key={item.id} className="py-3 flex items-center justify-between gap-3">
+                    <label className="flex items-center gap-3 cursor-pointer flex-1 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={item.done}
+                        onChange={() => handleToggleChecklist(item)}
+                        className="w-4 h-4 rounded border-slate-300 text-rose-500 focus:ring-rose-500 shrink-0"
+                      />
                       <span
-                        className={`w-5 h-5 rounded-md flex items-center justify-center border shrink-0 transition ${
-                          item.done
-                            ? 'bg-emerald-500 border-emerald-500 text-white'
-                            : 'bg-white border-slate-300'
-                        }`}
-                      >
-                        {item.done && <Check className="w-3.5 h-3.5" />}
-                      </span>
-                      <span
-                        className={`text-sm font-medium ${
+                        className={`text-sm ${
                           item.done ? 'line-through text-slate-400' : 'text-slate-800'
                         }`}
                       >
                         {item.text}
                       </span>
-                    </button>
+                    </label>
                     <button
                       type="button"
                       onClick={() => handleDeleteChecklist(item.id)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 shrink-0"
-                      title="刪除項目"
+                      className="text-xs text-slate-400 hover:text-rose-500 shrink-0 px-2 py-1"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      刪除
                     </button>
-                  </div>
+                  </li>
                 ))}
-                {checklist.length === 0 && (
-                  <p className="text-center py-6 text-xs text-slate-400">
-                    清單目前為空，上方輸入即可新增行前待辦！
-                  </p>
-                )}
-              </div>
+              </ul>
             </div>
           ) : (
             <SplitTab
               trip={trip}
+              days={days}
               expenses={expenses}
               onUpdateTripSplitSettings={handleUpdateTripSplitSettings}
               onRenameMember={handleRenameMember}
@@ -1221,47 +1239,27 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
           )}
         </section>
 
-        {/* Right Sticky Map Pane (Desktop) */}
-        <aside className="hidden lg:block lg:col-span-5 p-4 pl-0">
-          <div className="sticky top-[76px] h-[calc(100vh-92px)]">
-            <TripMap
-              days={days}
-              stops={stops}
-              selectedDayId={selectedDayId}
-              focusTarget={focusTarget}
-              onSelectDay={setSelectedDayId}
-              onExportCsv={handleExportItineraryCsv}
-              className="h-full"
-            />
-          </div>
-        </aside>
-      </main>
-
-      {/* Mobile Fullscreen Map Drawer */}
-      {mobileMapOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden bg-slate-900/60 backdrop-blur-sm flex flex-col p-3">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-white text-sm font-extrabold">互動路線地圖</span>
-            <button
-              type="button"
-              onClick={() => setMobileMapOpen(false)}
-              className="px-3 py-1.5 rounded-full bg-white text-slate-900 text-xs font-bold inline-flex items-center gap-1"
-            >
-              <X className="w-3.5 h-3.5" />
-              關閉地圖
-            </button>
-          </div>
+        {/* Right Sticky Map Pane (exact id="rightPane" & mobile toggle behavior!) */}
+        <aside
+          id="rightPane"
+          className={`${
+            mobileShowMap ? 'block h-[calc(100vh-6rem)]' : 'hidden lg:block'
+          } lg:col-span-5 xl:col-span-5 lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] border-l border-slate-200 bg-slate-100`}
+        >
           <TripMap
+            tripId={trip.id}
             days={days}
             stops={stops}
             selectedDayId={selectedDayId}
+            mapVisibleDays={mapVisibleDays}
+            iconVersion={iconVersion}
             focusTarget={focusTarget}
-            onSelectDay={setSelectedDayId}
-            onExportCsv={handleExportItineraryCsv}
-            className="flex-1"
+            onToggleAllDays={handleToggleAllMapDays}
+            onToggleDay={handleToggleMapDay}
+            onExportCsv={handleExportMyMapsCsv}
           />
-        </div>
-      )}
+        </aside>
+      </main>
 
       {/* Modals */}
       <StopModal
