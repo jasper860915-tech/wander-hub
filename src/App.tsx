@@ -33,7 +33,7 @@ export default function App() {
     Record<string, { total: number; visited: number }>
   >({});
   const [loading, setLoading] = useState(true);
-  const [hubTab, setHubTab] = useState<HubTab>('trips');
+  const [hubTab, setHubTab] = useState<HubTab>('home');
   const [activeTripId, setActiveTripId] = useState<string | null>(() =>
     readTripIdFromHash()
   );
