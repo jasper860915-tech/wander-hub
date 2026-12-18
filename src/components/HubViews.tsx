@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
   Calendar,
+  Check,
   Compass,
   Grid2X2,
   Home,
   LayoutList,
+  Link2,
   Luggage,
   MapPin,
   Pencil,
@@ -31,6 +33,7 @@ interface HubViewsProps {
   onOpenTrip: (tripId: string) => void;
   onCreateTrip: () => void;
   onEditTrip: (trip: HubTrip) => void;
+  onToast: (msg: string) => void;
 }
 
 export const HubViews: React.FC<HubViewsProps> = ({
@@ -44,10 +47,35 @@ export const HubViews: React.FC<HubViewsProps> = ({
   onOpenTrip,
   onCreateTrip,
   onEditTrip,
+  onToast,
 }) => {
   const [bucket, setBucket] = useState<'upcoming' | 'completed'>('upcoming');
   const [gridCols, setGridCols] = useState<2 | 1>(2);
   const [query, setQuery] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const handleShareLink = async () => {
+    const url = window.location.origin + '/';
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedLink(true);
+      onToast('已複製分享連結，可直接貼給旅伴！');
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      onToast(`請手動複製網址：${url}`);
+    }
+  };
 
   const enriched = useMemo(() => {
     return trips.map((trip) => ({
@@ -100,9 +128,11 @@ export const HubViews: React.FC<HubViewsProps> = ({
             className="flex items-center gap-2.5 text-left group"
             title="回到首頁"
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-rose-500 to-rose-600 text-white font-black text-lg flex items-center justify-center shadow-sm group-hover:scale-105 transition">
-              W
-            </div>
+            <img
+              src="/apple-touch-icon.png"
+              alt="我的旅程"
+              className="w-9 h-9 rounded-xl object-cover shadow-sm ring-1 ring-black/10 group-hover:scale-105 transition shrink-0"
+            />
             <div>
               <div className="text-sm sm:text-base font-extrabold tracking-tight text-slate-900 leading-tight">
                 我的旅程
@@ -117,11 +147,21 @@ export const HubViews: React.FC<HubViewsProps> = ({
             <ThemeSwitcher theme={theme} onChange={onChangeTheme} />
             <button
               type="button"
-              onClick={onCreateTrip}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 shadow-sm transition"
+              onClick={handleShareLink}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 shadow-sm transition whitespace-nowrap"
+              title="複製網站分享連結給旅伴"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>新增旅程</span>
+              {copiedLink ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>已複製連結</span>
+                </>
+              ) : (
+                <>
+                  <Link2 className="w-3.5 h-3.5" />
+                  <span>分享連結</span>
+                </>
+              )}
             </button>
           </div>
         </div>

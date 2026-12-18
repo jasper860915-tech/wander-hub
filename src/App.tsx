@@ -251,6 +251,7 @@ export default function App() {
             setEditingTrip(t);
             setTripModalOpen(true);
           }}
+          onToast={showToast}
         />
       )}
 

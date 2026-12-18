@@ -650,9 +650,13 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
                 type="button"
                 onClick={onBackToHub}
                 title="回到首頁"
-                className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-rose-500 text-white font-bold text-sm shrink-0 hover:bg-rose-600 transition cursor-pointer"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-lg overflow-hidden shadow-sm ring-1 ring-black/10 shrink-0 hover:scale-105 active:scale-95 transition cursor-pointer"
               >
-                W
+                <img
+                  src="/apple-touch-icon.png"
+                  alt="回到首頁"
+                  className="w-full h-full object-cover"
+                />
               </button>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
