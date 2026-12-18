@@ -653,7 +653,7 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
                 className="inline-flex items-center justify-center w-8 h-8 rounded-lg overflow-hidden shadow-sm ring-1 ring-black/10 shrink-0 hover:scale-105 active:scale-95 transition cursor-pointer"
               >
                 <img
-                  src="/apple-touch-icon.png"
+                  src="/apple-touch-icon.png?v=2"
                   alt="回到首頁"
                   className="w-full h-full object-cover"
                 />

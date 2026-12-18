@@ -129,7 +129,7 @@ export const HubViews: React.FC<HubViewsProps> = ({
             title="回到首頁"
           >
             <img
-              src="/apple-touch-icon.png"
+              src="/apple-touch-icon.png?v=2"
               alt="我的旅程"
               className="w-9 h-9 rounded-xl object-cover shadow-sm ring-1 ring-black/10 group-hover:scale-105 transition shrink-0"
             />
