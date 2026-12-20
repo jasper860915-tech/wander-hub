@@ -882,9 +882,6 @@ export const SplitTab: React.FC<SplitTabProps> = ({
                           {ex.currency}
                         </span>
                       )}
-                      <span className="text-xs font-semibold text-slate-600">
-                        {meta.icon} {meta.label}
-                      </span>
                       <span className="text-xs text-slate-500">· {ex.payer} 先付</span>
                     </div>
                     <p
