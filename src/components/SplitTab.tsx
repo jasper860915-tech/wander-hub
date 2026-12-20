@@ -13,6 +13,7 @@ export interface ExpenseFormValues {
   split_mode: 'equal' | 'exact';
   shares: Record<string, number>;
   note: string;
+  repaid?: boolean;
 }
 
 interface SplitTabProps {
@@ -25,8 +26,11 @@ interface SplitTabProps {
     editing: HubTripExpense | null,
     values: ExpenseFormValues
   ) => Promise<void>;
+  onToggleExpenseRepaid: (expense: HubTripExpense) => Promise<void>;
   onRequestDeleteExpense: (expense: HubTripExpense) => void;
 }
+
+type CurrencyScope = 'ALL' | 'LOCAL' | 'TWD';
 
 const FILTER_KEYS = [
   'all',
@@ -40,6 +44,34 @@ const FILTER_KEYS = [
   'other',
 ];
 
+function buildTransfers(nets: { name: string; net: number }[]) {
+  const debtors = nets
+    .filter((n) => n.net < -1)
+    .map((n) => ({ name: n.name, amt: -n.net }))
+    .sort((a, b) => b.amt - a.amt);
+  const creditors = nets
+    .filter((n) => n.net > 1)
+    .map((n) => ({ name: n.name, amt: n.net }))
+    .sort((a, b) => b.amt - a.amt);
+
+  const transfers: { from: string; to: string; amt: number }[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < debtors.length && j < creditors.length) {
+    const d = debtors[i];
+    const c = creditors[j];
+    const t = Math.min(d.amt, c.amt);
+    if (t >= 1) {
+      transfers.push({ from: d.name, to: c.name, amt: t });
+    }
+    d.amt -= t;
+    c.amt -= t;
+    if (d.amt < 1) i++;
+    if (c.amt < 1) j++;
+  }
+  return transfers;
+}
+
 export const SplitTab: React.FC<SplitTabProps> = ({
   trip,
   days,
@@ -47,13 +79,16 @@ export const SplitTab: React.FC<SplitTabProps> = ({
   onUpdateTripSplitSettings,
   onRenameMember,
   onSaveExpense,
+  onToggleExpenseRepaid,
   onRequestDeleteExpense,
 }) => {
   const localCurrency = trip.currency || 'JPY';
   const localSymbol = trip.currency_symbol || '¥';
+  const hasForeignCurrency = localCurrency !== 'TWD';
   const rate = trip.exchange_rate || 0.215;
   const members = Array.isArray(trip.members) ? trip.members : [];
 
+  const [currencyTab, setCurrencyTab] = useState<CurrencyScope>('ALL');
   const [splitCat, setSplitCat] = useState('all');
 
   // Expense modal state
@@ -74,7 +109,7 @@ export const SplitTab: React.FC<SplitTabProps> = ({
   const [exactMap, setExactMap] = useState<Record<string, string>>({});
   const [exNote, setExNote] = useState('');
 
-  // Settings modal state (matching original #splitSettingsModal)
+  // Settings modal state
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsRate, setSettingsRate] = useState(String(rate));
   const [settingsRows, setSettingsRows] = useState<{ orig: string; current: string }[]>([]);
@@ -83,8 +118,23 @@ export const SplitTab: React.FC<SplitTabProps> = ({
 
   const fmtTwd = (n: number) => `NT$${Math.round(n || 0).toLocaleString('zh-TW')}`;
   const fmtLocal = (n: number) => `${localSymbol}${Math.round(n || 0).toLocaleString('zh-TW')}`;
+  const fmtScope = (n: number, scope: CurrencyScope) =>
+    scope === 'LOCAL' ? fmtLocal(n) : fmtTwd(n);
   const toTwd = (amount: number, currency: string) =>
     currency === 'TWD' ? amount : amount * rate;
+
+  const localCurrencyName =
+    localCurrency === 'JPY'
+      ? '日幣'
+      : localCurrency === 'KRW'
+      ? '韓元'
+      : localCurrency === 'USD'
+      ? '美金'
+      : localCurrency === 'EUR'
+      ? '歐元'
+      : localCurrency === 'THB'
+      ? '泰銖'
+      : localCurrency;
 
   const knownMembers = useMemo(() => {
     const set = new Set<string>(members);
@@ -95,8 +145,47 @@ export const SplitTab: React.FC<SplitTabProps> = ({
     return Array.from(set);
   }, [members, expenses]);
 
-  const summary = useMemo(() => {
-    let totalSpendTwd = 0;
+  // Compute balances separately for LOCAL, TWD, and ALL (combined in TWD)
+  const analytics = useMemo(() => {
+    const computeSingle = (targetCurrency: string) => {
+      const list = expenses.filter((e) => e.currency === targetCurrency);
+      let spend = 0;
+      const paid: Record<string, number> = {};
+      const owed: Record<string, number> = {};
+      knownMembers.forEach((m) => {
+        paid[m] = 0;
+        owed[m] = 0;
+      });
+
+      list.forEach((ex) => {
+        const catKey = normalizeExpenseCat(ex.category);
+        if (catKey !== 'settle') spend += ex.amount;
+        if (ex.repaid) return; // Marked repaid on the spot -> excluded from pending balance
+        paid[ex.payer] = (paid[ex.payer] || 0) + ex.amount;
+        const entries = Object.entries(ex.shares || {}).filter(([, v]) => Number(v) > 0);
+        if (entries.length > 0) {
+          entries.forEach(([k, v]) => {
+            owed[k] = (owed[k] || 0) + Number(v);
+          });
+        } else {
+          owed[ex.payer] = (owed[ex.payer] || 0) + ex.amount;
+        }
+      });
+
+      const nets = knownMembers.map((name) => ({
+        name,
+        paid: paid[name] || 0,
+        owed: owed[name] || 0,
+        net: (paid[name] || 0) - (owed[name] || 0),
+      }));
+      return { list, spend, nets, transfers: buildTransfers(nets) };
+    };
+
+    const localData = computeSingle(localCurrency);
+    const twdData = computeSingle('TWD');
+
+    // Combined ALL (converted to TWD)
+    let allSpendTwd = 0;
     const paidTwd: Record<string, number> = {};
     const owedTwd: Record<string, number> = {};
     knownMembers.forEach((m) => {
@@ -106,57 +195,51 @@ export const SplitTab: React.FC<SplitTabProps> = ({
 
     expenses.forEach((ex) => {
       const catKey = normalizeExpenseCat(ex.category);
-      const twd = toTwd(ex.amount, ex.currency);
-      if (catKey !== 'settle') totalSpendTwd += twd;
-      paidTwd[ex.payer] = (paidTwd[ex.payer] || 0) + twd;
+      const twdVal = toTwd(ex.amount, ex.currency);
+      if (catKey !== 'settle') allSpendTwd += twdVal;
+      if (ex.repaid) return;
+      paidTwd[ex.payer] = (paidTwd[ex.payer] || 0) + twdVal;
       const entries = Object.entries(ex.shares || {}).filter(([, v]) => Number(v) > 0);
       if (entries.length > 0) {
         entries.forEach(([k, v]) => {
           owedTwd[k] = (owedTwd[k] || 0) + toTwd(Number(v), ex.currency);
         });
       } else {
-        owedTwd[ex.payer] = (owedTwd[ex.payer] || 0) + twd;
+        owedTwd[ex.payer] = (owedTwd[ex.payer] || 0) + twdVal;
       }
     });
 
-    const nets = knownMembers.map((name) => {
-      const paid = paidTwd[name] || 0;
-      const owed = owedTwd[name] || 0;
-      return { name, paid, owed, net: paid - owed };
-    });
+    const allNets = knownMembers.map((name) => ({
+      name,
+      paid: paidTwd[name] || 0,
+      owed: owedTwd[name] || 0,
+      net: (paidTwd[name] || 0) - (owedTwd[name] || 0),
+    }));
 
-    const debtors = nets
-      .filter((n) => n.net < -1)
-      .map((n) => ({ name: n.name, amt: -n.net }))
-      .sort((a, b) => b.amt - a.amt);
-    const creditors = nets
-      .filter((n) => n.net > 1)
-      .map((n) => ({ name: n.name, amt: n.net }))
-      .sort((a, b) => b.amt - a.amt);
+    const allData = {
+      list: expenses,
+      spend: allSpendTwd,
+      nets: allNets,
+      transfers: buildTransfers(allNets),
+    };
 
-    const transfers: { from: string; to: string; twd: number; local: number }[] = [];
-    let i = 0;
-    let j = 0;
-    while (i < debtors.length && j < creditors.length) {
-      const d = debtors[i];
-      const c = creditors[j];
-      const t = Math.min(d.amt, c.amt);
-      if (t >= 1) {
-        transfers.push({ from: d.name, to: c.name, twd: t, local: t / rate });
-      }
-      d.amt -= t;
-      c.amt -= t;
-      if (d.amt < 1) i++;
-      if (c.amt < 1) j++;
-    }
+    return { localData, twdData, allData };
+  }, [expenses, knownMembers, localCurrency, rate]);
 
-    return { totalSpendTwd, nets, transfers };
-  }, [expenses, knownMembers, rate]);
+  const activeScope: CurrencyScope = hasForeignCurrency ? currencyTab : 'ALL';
+  const activeSummary =
+    activeScope === 'LOCAL'
+      ? analytics.localData
+      : activeScope === 'TWD'
+      ? analytics.twdData
+      : analytics.allData;
 
   const filteredExpenses = useMemo(() => {
-    if (splitCat === 'all') return expenses;
-    return expenses.filter((e) => normalizeExpenseCat(e.category) === splitCat);
-  }, [expenses, splitCat]);
+    return activeSummary.list.filter((e) => {
+      if (splitCat === 'all') return true;
+      return normalizeExpenseCat(e.category) === splitCat;
+    });
+  }, [activeSummary.list, splitCat]);
 
   const dateOptions = useMemo(() => {
     const opts = [{ value: '行前', label: '行前預付' }];
@@ -180,7 +263,6 @@ export const SplitTab: React.FC<SplitTabProps> = ({
     const safeRate = parsedRate > 0 ? parsedRate : rate;
     setSavingSettings(true);
     try {
-      // Handle renames first
       for (const row of settingsRows) {
         const nextName = row.current.trim();
         if (row.orig && nextName && nextName !== row.orig) {
@@ -202,7 +284,7 @@ export const SplitTab: React.FC<SplitTabProps> = ({
     setExDate(days[0] ? days[0].date_label.split(' ')[0] : '行前');
     setExCat('food');
     setExTitle('');
-    setExCurrency(localCurrency);
+    setExCurrency(activeScope === 'TWD' ? 'TWD' : localCurrency);
     setExAmount('');
     setExPayer(''); // NO preset default
     setExSplitMode('equal');
@@ -254,24 +336,122 @@ export const SplitTab: React.FC<SplitTabProps> = ({
     setQuickMemberInput('');
   };
 
-  const handleRecordQuickSettlement = async (from: string, to: string, twdAmt: number) => {
-    const rounded = Math.round(twdAmt);
-    await onSaveExpense(null, {
-      expense_date: '結算',
-      category: 'settle',
-      title: `${from} 還款給 ${to}`,
-      currency: 'TWD',
-      amount: rounded,
-      payer: from,
-      split_mode: 'exact',
-      shares: { [to]: rounded },
-      note: '一鍵結算還款',
-    });
+  const handleOneClickSettle = async (from: string, to: string, amt: number) => {
+    if (activeScope === 'LOCAL') {
+      const rounded = Math.round(amt);
+      await onSaveExpense(null, {
+        expense_date: '結算',
+        category: 'settle',
+        title: `${from} 還款給 ${to}（${localCurrencyName}）`,
+        currency: localCurrency,
+        amount: rounded,
+        payer: from,
+        split_mode: 'exact',
+        shares: { [to]: rounded },
+        note: `一鍵還款（${localCurrency}）`,
+        repaid: false,
+      });
+      return;
+    }
+
+    if (activeScope === 'TWD') {
+      const rounded = Math.round(amt);
+      await onSaveExpense(null, {
+        expense_date: '結算',
+        category: 'settle',
+        title: `${from} 還款給 ${to}（台幣）`,
+        currency: 'TWD',
+        amount: rounded,
+        payer: from,
+        split_mode: 'exact',
+        shares: { [to]: rounded },
+        note: '一鍵還款（TWD）',
+        repaid: false,
+      });
+      return;
+    }
+
+    // In ALL (combined) mode: settle each non-zero currency cleanly if both exist, or single TWD settle
+    const localTrs = analytics.localData.transfers;
+    const twdTrs = analytics.twdData.transfers;
+    if (hasForeignCurrency && localTrs.length > 0 && twdTrs.length > 0) {
+      for (const tr of localTrs) {
+        const rounded = Math.round(tr.amt);
+        await onSaveExpense(null, {
+          expense_date: '結算',
+          category: 'settle',
+          title: `${tr.from} 合併結清給 ${tr.to}（${localCurrencyName}部分）`,
+          currency: localCurrency,
+          amount: rounded,
+          payer: tr.from,
+          split_mode: 'exact',
+          shares: { [tr.to]: rounded },
+          note: '全部合併一鍵還款',
+          repaid: false,
+        });
+      }
+      for (const tr of twdTrs) {
+        const rounded = Math.round(tr.amt);
+        await onSaveExpense(null, {
+          expense_date: '結算',
+          category: 'settle',
+          title: `${tr.from} 合併結清給 ${tr.to}（台幣部分）`,
+          currency: 'TWD',
+          amount: rounded,
+          payer: tr.from,
+          split_mode: 'exact',
+          shares: { [tr.to]: rounded },
+          note: '全部合併一鍵還款',
+          repaid: false,
+        });
+      }
+    } else if (hasForeignCurrency && localTrs.length > 0 && twdTrs.length === 0) {
+      for (const tr of localTrs) {
+        const rounded = Math.round(tr.amt);
+        await onSaveExpense(null, {
+          expense_date: '結算',
+          category: 'settle',
+          title: `${tr.from} 還款給 ${tr.to}（${localCurrencyName}）`,
+          currency: localCurrency,
+          amount: rounded,
+          payer: tr.from,
+          split_mode: 'exact',
+          shares: { [tr.to]: rounded },
+          note: '一鍵還款',
+          repaid: false,
+        });
+      }
+    } else {
+      const rounded = Math.round(amt);
+      await onSaveExpense(null, {
+        expense_date: '結算',
+        category: 'settle',
+        title: `${from} 還款給 ${to}`,
+        currency: 'TWD',
+        amount: rounded,
+        payer: from,
+        split_mode: 'exact',
+        shares: { [to]: rounded },
+        note: '一鍵還款',
+        repaid: false,
+      });
+    }
   };
 
   const handleExportCsv = () => {
     const rows = [
-      ['日期', '分類', '消費項目', '幣別', '原幣金額', '約合台幣', '付款人', '分攤明細', '備註'],
+      [
+        '日期',
+        '分類',
+        '消費項目',
+        '幣別',
+        '原幣金額',
+        '約合台幣',
+        '付款人',
+        '分攤明細',
+        '單筆已還款',
+        '備註',
+      ],
     ];
     expenses.forEach((ex) => {
       const catMeta = EXPENSE_CAT_META[normalizeExpenseCat(ex.category)] || EXPENSE_CAT_META.other;
@@ -288,6 +468,7 @@ export const SplitTab: React.FC<SplitTabProps> = ({
         String(Math.round(toTwd(ex.amount, ex.currency))),
         ex.payer || '',
         shareStr,
+        ex.repaid ? '已還款' : '未還款',
         ex.note || '',
       ]);
     });
@@ -307,7 +488,6 @@ export const SplitTab: React.FC<SplitTabProps> = ({
     const payer = exPayer.trim();
     if (!exTitle.trim() || !payer || isNaN(amount) || amount <= 0) return;
 
-    // Persist newly added members + payer into trip members
     const mergedMembers = Array.from(new Set([...members, ...modalDraftMembers, payer]));
     if (mergedMembers.length !== members.length) {
       await onUpdateTripSplitSettings(rate, mergedMembers);
@@ -340,6 +520,7 @@ export const SplitTab: React.FC<SplitTabProps> = ({
         split_mode: exSplitMode,
         shares,
         note: exNote.trim(),
+        repaid: editing ? Boolean(editing.repaid) : false,
       });
       setModalOpen(false);
     } finally {
@@ -349,15 +530,39 @@ export const SplitTab: React.FC<SplitTabProps> = ({
 
   const parsedExAmt = parseFloat(exAmount) || 0;
   const convertedHint =
-    parsedExAmt > 0 && localCurrency !== 'TWD'
+    parsedExAmt > 0 && hasForeignCurrency
       ? exCurrency === 'TWD'
         ? `（約 ${fmtLocal(parsedExAmt / rate)}）`
         : `（約 ${fmtTwd(parsedExAmt * rate)}）`
       : '';
 
+  const heroGradient =
+    activeScope === 'TWD'
+      ? 'from-rose-600 to-rose-700'
+      : 'from-sky-600 to-blue-700';
+
+  const settleBoxClasses =
+    activeScope === 'TWD'
+      ? 'bg-rose-50 border-rose-200'
+      : 'bg-sky-50 border-sky-200';
+
+  const settleHeadingText =
+    activeScope === 'LOCAL'
+      ? `💴 ${localCurrencyName}結算建議（僅計算${localCurrencyName}消費）`
+      : activeScope === 'TWD'
+      ? '💵 台幣結算建議（僅計算台幣消費）'
+      : '💸 合併結算建議（誰該給誰多少錢）';
+
+  const settleRightHint =
+    activeScope === 'LOCAL'
+      ? `${localCurrency} 直接還款`
+      : activeScope === 'TWD'
+      ? '台幣直接還款'
+      : '雙幣換算加總';
+
   return (
     <div className="space-y-5">
-      {/* Top Overview Card (Exact Original Lightsplit Style) */}
+      {/* Top Overview Card */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-2.5">
           <div>
@@ -365,7 +570,7 @@ export const SplitTab: React.FC<SplitTabProps> = ({
               旅遊分帳本（Lightsplit 風格）
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              支援 {localCurrency}／TWD 台幣自動換算、彈性分攤與即時結算，所有旅伴同步更新。
+              可分開查看{localCurrencyName}／台幣各自結算，或在「全部」直接查看合併加總，單筆已還零錢也可直接勾選扣除。
             </p>
           </div>
           <div className="flex items-center gap-1.5">
@@ -386,18 +591,86 @@ export const SplitTab: React.FC<SplitTabProps> = ({
           </div>
         </div>
 
+        {/* 3-Way Currency Segmented Switcher: 全部 / 日幣 / 台幣 */}
+        {hasForeignCurrency && (
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setCurrencyTab('ALL')}
+              className={`py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 whitespace-nowrap ${
+                activeScope === 'ALL'
+                  ? 'bg-slate-900 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>🌐 全部</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+                  activeScope === 'ALL' ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-600'
+                }`}
+              >
+                {expenses.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurrencyTab('LOCAL')}
+              className={`py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 whitespace-nowrap ${
+                activeScope === 'LOCAL'
+                  ? 'bg-white text-sky-700 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>💴 {localCurrencyName}</span>
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-slate-200/70 text-slate-600">
+                {analytics.localData.list.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurrencyTab('TWD')}
+              className={`py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 whitespace-nowrap ${
+                activeScope === 'TWD'
+                  ? 'bg-white text-rose-600 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>💵 台幣</span>
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-slate-200/70 text-slate-600">
+                {analytics.twdData.list.length}
+              </span>
+            </button>
+          </div>
+        )}
+
+        {/* KPI Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-          <div className="rounded-xl bg-gradient-to-br from-sky-600 to-blue-700 text-white p-3.5 shadow-xs col-span-2 sm:col-span-1">
-            <span className="text-[11px] text-sky-100 block">旅途總花費（換算台幣）</span>
+          <div
+            className={`rounded-xl bg-gradient-to-br ${heroGradient} text-white p-3.5 shadow-xs col-span-2 sm:col-span-1`}
+          >
+            <span className="text-[11px] text-white/85 block">
+              {activeScope === 'LOCAL'
+                ? `${localCurrencyName}總花費（${localCurrency}）`
+                : activeScope === 'TWD'
+                ? '台幣總花費（TWD）'
+                : '旅途總花費（雙幣換算台幣）'}
+            </span>
             <p className="text-xl font-extrabold mt-0.5 tabular-nums">
-              {fmtTwd(summary.totalSpendTwd)}
+              {fmtScope(activeSummary.spend, activeScope)}
             </p>
-            {localCurrency !== 'TWD' && (
-              <p className="text-[11px] text-sky-100/90 mt-0.5 tabular-nums">
-                約 {fmtLocal(summary.totalSpendTwd / rate)}
+            {hasForeignCurrency && (
+              <p className="text-[11px] text-white/90 mt-0.5 tabular-nums">
+                {activeScope === 'LOCAL'
+                  ? `約 ${fmtTwd(activeSummary.spend * rate)}`
+                  : activeScope === 'TWD'
+                  ? `約 ${fmtLocal(activeSummary.spend / rate)}`
+                  : `台幣 ${fmtTwd(analytics.twdData.spend)} ＋ ${localCurrencyName} ${fmtLocal(
+                      analytics.localData.spend
+                    )}`}
               </p>
             )}
           </div>
+
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5">
             <span className="text-[11px] text-slate-500 block">目前換算匯率</span>
             <p className="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 tabular-nums">
@@ -411,10 +684,17 @@ export const SplitTab: React.FC<SplitTabProps> = ({
               點擊修改匯率／成員
             </button>
           </div>
+
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5">
-            <span className="text-[11px] text-slate-500 block">已記錄筆數</span>
+            <span className="text-[11px] text-slate-500 block">
+              {activeScope === 'LOCAL'
+                ? `${localCurrencyName}筆數`
+                : activeScope === 'TWD'
+                ? '台幣筆數'
+                : '已記錄筆數'}
+            </span>
             <p className="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 tabular-nums">
-              {expenses.length} 筆
+              {activeSummary.list.length} 筆
             </p>
             <button
               type="button"
@@ -426,48 +706,67 @@ export const SplitTab: React.FC<SplitTabProps> = ({
           </div>
         </div>
 
-        {/* Settlement Suggestions */}
-        <div className="rounded-xl bg-sky-50 border border-sky-200 p-3.5 space-y-2.5">
+        {/* Settlement Suggestions (Single clean row with right-aligned "一鍵還款" button!) */}
+        <div className={`rounded-xl border p-3.5 space-y-2.5 ${settleBoxClasses}`}>
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-extrabold text-sky-950">
-              💸 結算建議（誰該給誰多少錢）
+            <h3
+              className={`text-xs font-extrabold ${
+                activeScope === 'TWD' ? 'text-rose-900' : 'text-sky-950'
+              }`}
+            >
+              {settleHeadingText}
             </h3>
-            <span className="text-[11px] text-sky-700 font-medium">自動抵銷互欠</span>
+            <span
+              className={`text-[11px] font-medium shrink-0 ${
+                activeScope === 'TWD' ? 'text-rose-700' : 'text-sky-700'
+              }`}
+            >
+              {settleRightHint}
+            </span>
           </div>
+
           <div className="space-y-2">
-            {expenses.length === 0 ? (
-              <div className="rounded-lg bg-white border border-sky-200 px-3 py-2.5 text-xs text-slate-600">
-                尚未有消費紀錄，點擊右上角「＋ 記一筆」即可開始分帳（付款人可自行輸入任意名字）。
+            {activeSummary.list.length === 0 ? (
+              <div className="rounded-lg bg-white border border-slate-200/80 px-3 py-2.5 text-xs text-slate-600">
+                尚無消費紀錄，點擊右上角「＋ 記一筆」即可開始分帳（付款人可自行輸入任意名字）。
               </div>
-            ) : summary.transfers.length === 0 ? (
+            ) : activeSummary.transfers.length === 0 ? (
               <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-bold text-emerald-700">
-                ✓ 目前所有成員帳目已完全結清！
+                ✓ 目前{activeScope === 'LOCAL' ? localCurrencyName : activeScope === 'TWD' ? '台幣' : '所有'}帳目已完全結清！
               </div>
             ) : (
-              summary.transfers.map((tr, idx) => (
+              activeSummary.transfers.map((tr, idx) => (
                 <div
                   key={idx}
-                  className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-xl border border-sky-200 px-3 py-2.5"
+                  className="flex items-center justify-between gap-2.5 bg-white rounded-xl border border-slate-200/90 px-3 py-2.5"
                 >
-                  <div className="text-xs">
-                    <span className="font-extrabold text-slate-900">{tr.from}</span>
-                    <span className="text-slate-400 mx-1">→ 應付給 →</span>
-                    <span className="font-extrabold text-sky-700">{tr.to}</span>
-                    <div className="mt-0.5 font-extrabold text-sm text-rose-600 tabular-nums">
-                      {fmtTwd(tr.twd)}{' '}
-                      {localCurrency !== 'TWD' && (
-                        <span className="text-xs font-semibold text-slate-500">
-                          （約 {fmtLocal(tr.local)}）
+                  <div className="text-xs min-w-0 flex-1">
+                    <div className="truncate">
+                      <span className="font-extrabold text-slate-900">{tr.from}</span>
+                      <span className="text-slate-400 mx-1">→ 應付給 →</span>
+                      <span className="font-extrabold text-sky-700">{tr.to}</span>
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5">
+                      <span className="font-extrabold text-sm sm:text-base text-rose-600 tabular-nums">
+                        {fmtScope(tr.amt, activeScope)}
+                      </span>
+                      {hasForeignCurrency && (
+                        <span className="text-[11px] font-semibold text-slate-500 tabular-nums whitespace-nowrap">
+                          （約{' '}
+                          {activeScope === 'LOCAL'
+                            ? fmtTwd(tr.amt * rate)
+                            : fmtLocal(tr.amt / rate)}
+                          ）
                         </span>
                       )}
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => handleRecordQuickSettlement(tr.from, tr.to, tr.twd)}
-                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition whitespace-nowrap"
+                    onClick={() => handleOneClickSettle(tr.from, tr.to, tr.amt)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition whitespace-nowrap shrink-0"
                   >
-                    一鍵記為已還款
+                    一鍵還款
                   </button>
                 </div>
               ))
@@ -476,9 +775,9 @@ export const SplitTab: React.FC<SplitTabProps> = ({
         </div>
 
         {/* Member Breakdown */}
-        {summary.nets.length > 0 && (
+        {activeSummary.nets.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {summary.nets.map((n) => (
+            {activeSummary.nets.map((n) => (
               <div
                 key={n.name}
                 className="rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-xs space-y-0.5"
@@ -495,14 +794,14 @@ export const SplitTab: React.FC<SplitTabProps> = ({
                     }`}
                   >
                     {n.net > 1
-                      ? '+' + fmtTwd(n.net)
+                      ? '+' + fmtScope(n.net, activeScope)
                       : n.net < -1
-                      ? '-' + fmtTwd(-n.net)
+                      ? '-' + fmtScope(-n.net, activeScope)
                       : '已平'}
                   </span>
                 </div>
                 <div className="text-slate-500 tabular-nums">
-                  先付 {fmtTwd(n.paid)} · 應分攤 {fmtTwd(n.owed)}
+                  未結先付 {fmtScope(n.paid, activeScope)} · 應分攤 {fmtScope(n.owed, activeScope)}
                 </div>
               </div>
             ))}
@@ -510,10 +809,16 @@ export const SplitTab: React.FC<SplitTabProps> = ({
         )}
       </div>
 
-      {/* Expense List Card (Exact Original) */}
+      {/* Expense List Card (Category Filter Bar + Per-Item 已還款 Toggle) */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-extrabold text-slate-900">消費明細</h3>
+          <h3 className="text-sm font-extrabold text-slate-900">
+            {activeScope === 'LOCAL'
+              ? `${localCurrencyName}消費明細`
+              : activeScope === 'TWD'
+              ? '台幣消費明細'
+              : '消費明細'}
+          </h3>
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
             {FILTER_KEYS.map((k) => {
               const meta = EXPENSE_CAT_META[k];
@@ -540,54 +845,97 @@ export const SplitTab: React.FC<SplitTabProps> = ({
         <div className="divide-y divide-slate-100">
           {filteredExpenses.length === 0 ? (
             <div className="py-8 text-center text-xs text-slate-500">
-              目前還沒有消費明細，點擊上方「＋ 記一筆」開始記錄！
+              目前還沒有符合條件的消費明細，點擊上方「＋ 記一筆」開始記錄！
             </div>
           ) : (
             filteredExpenses.map((ex) => {
-              const meta =
-                EXPENSE_CAT_META[normalizeExpenseCat(ex.category)] || EXPENSE_CAT_META.other;
+              const catKey = normalizeExpenseCat(ex.category);
+              const meta = EXPENSE_CAT_META[catKey] || EXPENSE_CAT_META.other;
               const twd = toTwd(ex.amount, ex.currency);
+              const isSettle = catKey === 'settle';
+              const isRepaid = Boolean(ex.repaid);
               const shareSummary = Object.entries(ex.shares || {})
                 .filter(([, v]) => Number(v) > 0)
                 .map(([k, v]) => `${k} ${ex.currency === 'TWD' ? fmtTwd(v) : fmtLocal(v)}`)
                 .join(' · ');
 
               return (
-                <div key={ex.id} className="py-3 flex items-start justify-between gap-2.5">
+                <div
+                  key={ex.id}
+                  className={`py-3 flex items-start justify-between gap-2.5 transition ${
+                    isRepaid ? 'bg-emerald-50/40 -mx-2 px-2 rounded-xl' : ''
+                  }`}
+                >
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
                         {ex.expense_date || ''}
                       </span>
+                      {hasForeignCurrency && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                            ex.currency === 'TWD'
+                              ? 'bg-rose-50 text-rose-600'
+                              : 'bg-blue-50 text-blue-700'
+                          }`}
+                        >
+                          {ex.currency}
+                        </span>
+                      )}
                       <span className="text-xs font-semibold text-slate-600">
                         {meta.icon} {meta.label}
                       </span>
                       <span className="text-xs text-slate-500">· {ex.payer} 先付</span>
                     </div>
-                    <p className="text-sm font-bold text-slate-900">{ex.title}</p>
+                    <p
+                      className={`text-sm font-bold ${
+                        isRepaid ? 'text-slate-500 line-through' : 'text-slate-900'
+                      }`}
+                    >
+                      {ex.title}
+                    </p>
                     <p className="text-xs text-slate-500 leading-relaxed">
                       {shareSummary}
                       {ex.note ? ` ｜ ${ex.note}` : ''}
                     </p>
                   </div>
-                  <div className="text-right shrink-0 flex items-center gap-2">
-                    <div>
-                      <p className="text-sm font-extrabold text-slate-900 tabular-nums">
-                        {ex.currency === 'TWD' ? fmtTwd(ex.amount) : fmtLocal(ex.amount)}
-                      </p>
-                      {ex.currency !== 'TWD' && (
-                        <p className="text-[11px] text-slate-500 tabular-nums">≈ {fmtTwd(twd)}</p>
-                      )}
+
+                  <div className="text-right shrink-0 flex flex-col items-end gap-1.5">
+                    <div className="flex items-center gap-2">
+                      <div>
+                        <p className="text-sm font-extrabold text-slate-900 tabular-nums">
+                          {ex.currency === 'TWD' ? fmtTwd(ex.amount) : fmtLocal(ex.amount)}
+                        </p>
+                        {ex.currency !== 'TWD' && (
+                          <p className="text-[11px] text-slate-500 tabular-nums">
+                            ≈ {fmtTwd(twd)}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openEditExpense(ex)}
+                        title="編輯或刪除紀錄"
+                        aria-label="編輯消費紀錄"
+                        className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-500 hover:text-slate-800 bg-slate-50 hover:bg-slate-200 border border-slate-200 transition shrink-0"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => openEditExpense(ex)}
-                      title="編輯或刪除紀錄"
-                      aria-label="編輯消費紀錄"
-                      className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-500 hover:text-slate-800 bg-slate-50 hover:bg-slate-200 border border-slate-200 transition shrink-0"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
+
+                    {!isSettle && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleExpenseRepaid(ex)}
+                        className={`px-2 py-0.5 rounded-lg text-[11px] font-bold border transition whitespace-nowrap ${
+                          isRepaid
+                            ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {isRepaid ? '✓ 已還款' : '○ 標記已還款'}
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -596,7 +944,7 @@ export const SplitTab: React.FC<SplitTabProps> = ({
         </div>
       </div>
 
-      {/* Add / Edit Expense Modal (Exact Original) */}
+      {/* Add / Edit Expense Modal */}
       {modalOpen && (
         <div
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
@@ -677,7 +1025,7 @@ export const SplitTab: React.FC<SplitTabProps> = ({
                     <option value={localCurrency}>
                       {localCurrency} {localSymbol}
                     </option>
-                    {localCurrency !== 'TWD' && <option value="TWD">TWD NT$</option>}
+                    {hasForeignCurrency && <option value="TWD">TWD NT$</option>}
                   </select>
                 </div>
                 <div className="col-span-2">
@@ -880,7 +1228,7 @@ export const SplitTab: React.FC<SplitTabProps> = ({
         </div>
       )}
 
-      {/* Split Settings Modal (Exact Original #splitSettingsModal) */}
+      {/* Split Settings Modal */}
       {settingsOpen && (
         <div
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"

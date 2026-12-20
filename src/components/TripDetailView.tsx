@@ -573,6 +573,16 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
     await fetchAllTripData();
   };
 
+  const handleToggleExpenseRepaid = async (ex: HubTripExpense) => {
+    const next = !ex.repaid;
+    setExpenses((prev) => prev.map((e) => (e.id === ex.id ? { ...e, repaid: next } : e)));
+    await supabase
+      .from('hub_trip_expenses')
+      .update({ repaid: next, updated_at: new Date().toISOString() })
+      .eq('id', ex.id);
+    onToast(next ? `已標記「${ex.title}」為已還款` : `已取消「${ex.title}」的已還款標記`);
+  };
+
   const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
     setDeleting(true);
@@ -1241,6 +1251,7 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
               onUpdateTripSplitSettings={handleUpdateTripSplitSettings}
               onRenameMember={handleRenameMember}
               onSaveExpense={handleSaveExpense}
+              onToggleExpenseRepaid={handleToggleExpenseRepaid}
               onRequestDeleteExpense={(item) => setPendingDelete({ kind: 'expense', item })}
             />
           )}

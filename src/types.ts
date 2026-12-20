@@ -125,6 +125,7 @@ export interface HubTripExpense {
   split_mode: 'equal' | 'exact';
   shares: Record<string, number>;
   note: string;
+  repaid?: boolean;
   created_at?: string;
   updated_at?: string;
 }
