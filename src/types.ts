@@ -105,11 +105,15 @@ export interface HubTripSupermarket {
   updated_at?: string;
 }
 
+export type ChecklistMode = 'shared' | 'per_person';
+
 export interface HubTripChecklistItem {
   id: string;
   trip_id: string;
   text: string;
   done: boolean;
+  mode?: ChecklistMode;
+  checked_by?: string[];
   created_at?: string;
 }
 

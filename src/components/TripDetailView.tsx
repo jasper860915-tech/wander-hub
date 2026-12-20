@@ -8,7 +8,6 @@ import {
   Pencil,
   Search,
   TrainFront,
-  Trash2,
 } from 'lucide-react';
 import {
   DEFAULT_COVER_PRESETS,
@@ -22,6 +21,7 @@ import {
 } from '../lib/presets';
 import { supabase } from '../lib/supabase';
 import type {
+  ChecklistMode,
   HubTrip,
   HubTripBooking,
   HubTripChecklistItem,
@@ -33,6 +33,11 @@ import type {
   TripDetailTab,
 } from '../types';
 import { BookingsTab, type BookingFormValues } from './BookingsTab';
+import {
+  ChecklistTab,
+  getChecklistItemMode,
+  isChecklistItemDone,
+} from './ChecklistTab';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { DayModal, type DayFormValues } from './DayModal';
 import { SplitTab, type ExpenseFormValues } from './SplitTab';
@@ -87,9 +92,6 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
   // Places search UI
   const [placeQuery, setPlaceQuery] = useState('');
   const [placeCat, setPlaceCat] = useState('all');
-
-  // Checklist input
-  const [newCheckText, setNewCheckText] = useState('');
 
   // Modals
   const [stopModalOpen, setStopModalOpen] = useState(false);
@@ -255,15 +257,6 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
       return catOk && textOk;
     });
   }, [days, stopsByDay, dayMetaMap, placeQuery, placeCat]);
-
-  const checklistDoneCount = useMemo(
-    () => checklist.filter((c) => c.done).length,
-    [checklist]
-  );
-  const checklistPct = useMemo(
-    () => (checklist.length ? Math.round((checklistDoneCount / checklist.length) * 100) : 0),
-    [checklist.length, checklistDoneCount]
-  );
 
   const handleSelectDayPill = (dayId: string) => {
     setSelectedDayId(dayId);
@@ -492,24 +485,82 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
     onToast('超市備註已同步');
   };
 
-  const handleAddChecklist = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const text = newCheckText.trim();
-    if (!text) return;
-    setNewCheckText('');
-    await supabase.from('hub_trip_checklist').insert({
+  const handleAddChecklist = async (text: string, mode: ChecklistMode) => {
+    const newItem: HubTripChecklistItem = {
       id: uid('chk'),
       trip_id: trip.id,
       text,
       done: false,
+      mode,
+      checked_by: [],
+      created_at: new Date().toISOString(),
+    };
+    setChecklist((prev) => [...prev, newItem]);
+    await supabase.from('hub_trip_checklist').insert({
+      id: newItem.id,
+      trip_id: trip.id,
+      text,
+      done: false,
+      mode,
+      checked_by: [],
     });
     await fetchAllTripData();
+    onToast(mode === 'per_person' ? '已新增「每人必備」項目' : '已新增「共同待辦」項目');
   };
 
-  const handleToggleChecklist = async (item: HubTripChecklistItem) => {
+  const handleToggleChecklistShared = async (item: HubTripChecklistItem) => {
     const next = !item.done;
     setChecklist((prev) => prev.map((c) => (c.id === item.id ? { ...c, done: next } : c)));
     await supabase.from('hub_trip_checklist').update({ done: next }).eq('id', item.id);
+  };
+
+  const handleToggleChecklistMember = async (item: HubTripChecklistItem, member: string) => {
+    const cleanMembers = (trip.members || []).map((m) => m.trim()).filter(Boolean);
+    const current = Array.isArray(item.checked_by) ? item.checked_by : [];
+    const nextChecked = current.includes(member)
+      ? current.filter((m) => m !== member)
+      : [...current, member];
+    const nextDone =
+      cleanMembers.length > 0 && cleanMembers.every((m) => nextChecked.includes(m));
+    setChecklist((prev) =>
+      prev.map((c) =>
+        c.id === item.id ? { ...c, checked_by: nextChecked, done: nextDone } : c
+      )
+    );
+    await supabase
+      .from('hub_trip_checklist')
+      .update({ checked_by: nextChecked, done: nextDone })
+      .eq('id', item.id);
+  };
+
+  const handleSwitchChecklistMode = async (item: HubTripChecklistItem) => {
+    const cleanMembers = (trip.members || []).map((m) => m.trim()).filter(Boolean);
+    const currentMode = getChecklistItemMode(item);
+    if (currentMode === 'per_person') {
+      const allDone = isChecklistItemDone(item, cleanMembers);
+      setChecklist((prev) =>
+        prev.map((c) => (c.id === item.id ? { ...c, mode: 'shared', done: allDone } : c))
+      );
+      await supabase
+        .from('hub_trip_checklist')
+        .update({ mode: 'shared', done: allDone })
+        .eq('id', item.id);
+      onToast('已切換為「共同待辦（一人確認）」');
+    } else {
+      const nextChecked = item.done ? [...cleanMembers] : [];
+      setChecklist((prev) =>
+        prev.map((c) =>
+          c.id === item.id
+            ? { ...c, mode: 'per_person', checked_by: nextChecked, done: item.done }
+            : c
+        )
+      );
+      await supabase
+        .from('hub_trip_checklist')
+        .update({ mode: 'per_person', checked_by: nextChecked, done: item.done })
+        .eq('id', item.id);
+      onToast('已切換為「每人必備（各自打勾）」');
+    }
   };
 
   const handleDeleteChecklist = async (id: string) => {
@@ -548,6 +599,18 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
           updated_at: new Date().toISOString(),
         })
         .eq('id', ex.id);
+    }
+    const affectedChecklist = checklist.filter(
+      (c) => Array.isArray(c.checked_by) && c.checked_by.includes(oldName)
+    );
+    for (const item of affectedChecklist) {
+      const nextChecked = Array.from(
+        new Set((item.checked_by || []).map((m) => (m === oldName ? newName : m)))
+      );
+      await supabase
+        .from('hub_trip_checklist')
+        .update({ checked_by: nextChecked })
+        .eq('id', item.id);
     }
     await fetchAllTripData();
   };
@@ -1178,71 +1241,15 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
               }
             />
           ) : activeTab === 'checklist' ? (
-            /* ================= TAB 5: CHECKLIST (100% Original) ================= */
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg font-bold text-slate-900">行前與現場必備清單</h3>
-                  <p className="text-xs text-slate-500">已接上雲端後將自動與旅伴即時同步</p>
-                </div>
-                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700">
-                  {checklistPct}% ({checklistDoneCount}/{checklist.length})
-                </span>
-              </div>
-              <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-emerald-500 transition-all duration-300"
-                  style={{ width: `${checklistPct}%` }}
-                />
-              </div>
-
-              <form onSubmit={handleAddChecklist} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={newCheckText}
-                  onChange={(e) => setNewCheckText(e.target.value)}
-                  placeholder="新增待辦項目（例如：換日幣零錢夾娃娃）"
-                  className="flex-1 min-w-0 w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-rose-500 text-white text-sm font-semibold hover:bg-rose-600 transition shrink-0 whitespace-nowrap"
-                >
-                  新增
-                </button>
-              </form>
-
-              <ul className="divide-y divide-slate-100">
-                {checklist.map((item) => (
-                  <li key={item.id} className="py-3 flex items-center justify-between gap-3">
-                    <label className="flex items-center gap-3 cursor-pointer flex-1 min-w-0">
-                      <input
-                        type="checkbox"
-                        checked={item.done}
-                        onChange={() => handleToggleChecklist(item)}
-                        className="w-4 h-4 rounded border-slate-300 text-rose-500 focus:ring-rose-500 shrink-0"
-                      />
-                      <span
-                        className={`text-sm ${
-                          item.done ? 'line-through text-slate-400' : 'text-slate-800'
-                        }`}
-                      >
-                        {item.text}
-                      </span>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteChecklist(item.id)}
-                      title="刪除項目"
-                      aria-label="刪除項目"
-                      className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <ChecklistTab
+              members={trip.members || []}
+              checklist={checklist}
+              onAddChecklist={handleAddChecklist}
+              onToggleShared={handleToggleChecklistShared}
+              onToggleMember={handleToggleChecklistMember}
+              onSwitchMode={handleSwitchChecklistMode}
+              onDeleteChecklist={handleDeleteChecklist}
+            />
           ) : (
             <SplitTab
               trip={trip}
