@@ -350,8 +350,9 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
               </label>
               <input
                 type="number"
-                step="0.0001"
-                min="0.0001"
+                inputMode="decimal"
+                step="any"
+                min="0"
                 value={exchangeRate}
                 onChange={(e) => setExchangeRate(e.target.value)}
                 className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500"

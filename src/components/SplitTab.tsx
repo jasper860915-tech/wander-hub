@@ -686,6 +686,7 @@ export const SplitTab: React.FC<SplitTabProps> = ({
                   </label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     required
                     min="0"
                     step="any"
@@ -790,6 +791,7 @@ export const SplitTab: React.FC<SplitTabProps> = ({
                         <span className="text-xs font-semibold text-slate-700">{m}</span>
                         <input
                           type="number"
+                          inputMode="decimal"
                           step="any"
                           min="0"
                           value={exactMap[m] || ''}
@@ -906,8 +908,9 @@ export const SplitTab: React.FC<SplitTabProps> = ({
                 </label>
                 <input
                   type="number"
-                  step="0.001"
-                  min="0.0001"
+                  inputMode="decimal"
+                  step="any"
+                  min="0"
                   value={settingsRate}
                   onChange={(e) => setSettingsRate(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold"
