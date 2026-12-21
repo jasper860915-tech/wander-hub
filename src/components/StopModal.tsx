@@ -97,6 +97,18 @@ export const StopModal: React.FC<StopModalProps> = ({
   const maxOrderCount = sameDayAsOriginal
     ? Math.max(1, stopsInDayCount(dayId))
     : stopsInDayCount(dayId) + 1;
+  const safeOrderIndex = Math.min(Math.max(0, orderIndex), maxOrderCount - 1);
+  const selectedDayMeta = days.find((d) => d.id === dayId);
+  const isMovingToAnotherDay = Boolean(editingStop && editingStop.day_id !== dayId);
+
+  const handleDayChange = (nextDayId: string) => {
+    setDayId(nextDayId);
+    if (editingStop && editingStop.day_id === nextDayId) {
+      setOrderIndex(Math.max(0, currentOrderIndex));
+    } else {
+      setOrderIndex(stopsInDayCount(nextDayId));
+    }
+  };
 
   const computeCatLabel = (catVal: string, backup: boolean) => {
     const base =
@@ -152,6 +164,26 @@ export const StopModal: React.FC<StopModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3 text-sm">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">所屬日期</label>
+            <select
+              value={dayId}
+              onChange={(e) => handleDayChange(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-blue-300 bg-blue-50/40 text-sm font-semibold text-slate-800"
+            >
+              {days.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.date_label} {d.title}
+                </option>
+              ))}
+            </select>
+            {isMovingToAnotherDay && selectedDayMeta && (
+              <p className="mt-1.5 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-xl px-2.5 py-1.5">
+                儲存後將移至「{selectedDayMeta.date_label}」第 {safeOrderIndex + 1} 順位（註記與打卡紀錄會保留）
+              </p>
+            )}
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">時間</label>
@@ -166,7 +198,7 @@ export const StopModal: React.FC<StopModalProps> = ({
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">當日順位</label>
               <select
-                value={Math.min(orderIndex, maxOrderCount - 1)}
+                value={safeOrderIndex}
                 onChange={(e) => setOrderIndex(Number(e.target.value))}
                 className="w-full px-3 py-2 rounded-xl border border-blue-300 bg-blue-50/40 text-sm font-semibold text-slate-800"
               >

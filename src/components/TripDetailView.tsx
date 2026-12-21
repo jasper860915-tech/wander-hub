@@ -360,10 +360,15 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
       setCustomIconForStop(newId, values.pin_icon);
       setIconVersion((v) => v + 1);
 
+      const movedDay = Boolean(editingStop && editingStop.day_id !== values.day_id);
       if (editingStop && editingStop.day_id !== values.day_id) {
         const oldList = (stopsByDay.get(editingStop.day_id) || [])
           .filter((s) => s.id !== editingStop.id)
-          .map((s, idx) => ({ ...s, sort_order: idx }));
+          .map((s, idx) => ({
+            ...s,
+            sort_order: idx,
+            updated_at: new Date().toISOString(),
+          }));
         if (oldList.length > 0) {
           await supabase.from('hub_trip_stops').upsert(oldList);
         }
@@ -371,7 +376,16 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
 
       setStopModalOpen(false);
       await fetchAllTripData();
-      onToast(editingStop ? '已更新景點與排序並同步' : '已新增景點並同步雲端');
+      if (movedDay) {
+        const targetDay = dayMetaMap.get(values.day_id);
+        onToast(
+          targetDay
+            ? `已移至「${targetDay.date_label}」並同步雲端`
+            : '已移至其他日期並同步雲端'
+        );
+      } else {
+        onToast(editingStop ? '已更新景點與排序並同步' : '已新增景點並同步雲端');
+      }
     } catch {
       onToast('儲存景點失敗，請重試');
     } finally {
